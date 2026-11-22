@@ -1,6 +1,22 @@
 # Audio engine and the bitvmd daemon. Knows nothing about sona:
 # its only input is the protocol from shared/.
-alsa_dep = dependency('alsa', required: get_option('alsa'))
+alsa = get_option('alsa').require(
+  host_machine.system() == 'linux', error_message: 'ALSA requires Linux',
+)
+coreaudio = get_option('coreaudio').require(
+  host_machine.system() == 'darwin', error_message: 'Core Audio requires macOS',
+)
+alsa_dep = dependency('alsa', required: alsa)
+coreaudio_dep = dependency('appleframeworks', modules: ['AudioToolbox'], required: coreaudio)
+device_deps = []
+device_source = 'src/device_unavailable.cpp'
+if coreaudio_dep.found()
+  device_source = 'src/device_coreaudio.cpp'
+  device_deps += coreaudio_dep
+elif alsa_dep.found()
+  device_source = 'src/device_alsa.cpp'
+  device_deps += alsa_dep
+endif
 sndfile_dep = dependency('sndfile', required: get_option('sndfile'))
 
 bitvm_inc = include_directories('include')
@@ -8,6 +24,7 @@ bitvm_inc = include_directories('include')
 bitvm_lib = static_library(
   'bitvm',
   'src/backend.cpp',
+  device_source,
   'src/buses.cpp',
   'src/engine.cpp',
   'src/graph.cpp',
@@ -15,14 +32,14 @@ bitvm_lib = static_library(
   'src/score.cpp',
   'src/time_map.cpp',
   include_directories: bitvm_inc,
-  dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep],
+  dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep] + device_deps,
   cpp_args: sndfile_dep.found() ? ['-DBITVM_HAVE_SNDFILE=1'] : [],
 )
 
 bitvm_dep = declare_dependency(
   include_directories: bitvm_inc,
   link_with: bitvm_lib,
-  dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep],
+  dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep] + device_deps,
 )
 
 executable('bitvmd', 'bitvmd/main.cpp', dependencies: bitvm_dep, install: true)

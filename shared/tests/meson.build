@@ -7,11 +7,13 @@ proto_tests = [
   'graphdef_validate',
   'text_errors',
   'text_golden',
-  'transport_path',
-  'transport_socketpair',
   'types_names',
   'validate_rules',
 ]
+
+if has_seqpacket_transport
+  proto_tests += ['transport_path', 'transport_socketpair']
+endif
 
 test_args = ['-DBITVM_TEST_DATA_DIR="' + meson.current_source_dir() / 'data' + '"']
 

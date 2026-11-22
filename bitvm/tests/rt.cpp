@@ -16,6 +16,7 @@ thread_local unsigned g_allocations = 0;
 thread_local unsigned g_deletions   = 0;
 }  // namespace
 
+#ifdef BITVM_WRAP_MALLOC
 extern "C"
 {
 void* __real_malloc (std::size_t) noexcept;
@@ -55,6 +56,8 @@ __wrap_free (void* memory) noexcept {
     __real_free (memory);
 }
 }
+
+#endif
 
 [[gnu::noinline]] void*
 operator new (std::size_t size) {

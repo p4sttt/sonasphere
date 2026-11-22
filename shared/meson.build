@@ -11,10 +11,15 @@ bitvm_proto_sources = files(
   'src/text_graph.cpp',
   'src/text_print.cpp',
   'src/text_util.cpp',
-  'src/transport.cpp',
   'src/types.cpp',
   'src/validate.cpp',
 )
+
+# the protocol's unix seqpacket transport is available on linux.
+has_seqpacket_transport = host_machine.system() == 'linux'
+if has_seqpacket_transport
+  bitvm_proto_sources += files('src/transport.cpp')
+endif
 
 bitvm_proto_lib = static_library(
   'bitvm-proto',

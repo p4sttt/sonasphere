@@ -32,17 +32,12 @@ error (std::string message) {
 }  // namespace
 
 OfflineBackend::OfflineBackend (const EngineConfig& config) :
-    config_{ config.sample_rate, config.out_channels, config.block_size } {}
+    AudioBackend ({ config.sample_rate, config.out_channels, config.block_size }) {}
 
 OfflineBackend::OfflineBackend (const EngineConfig& config, std::filesystem::path output) :
     OfflineBackend (config) {
     output_      = std::move (output);
     file_output_ = true;
-}
-
-const AudioOutputConfig&
-OfflineBackend::output_config () const noexcept {
-    return config_;
 }
 
 const std::vector<float>&

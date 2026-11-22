@@ -2,7 +2,7 @@
 #include <cmath>
 #include <exception>
 #include <iostream>
-#include <optional>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -15,7 +15,8 @@ namespace
 void
 usage () {
     std::cerr << "usage: bitvm-render [--duration seconds] [--sample-rate rate] "
-                 "[--channels n] input.bvs[b] output.wav\n";
+                 "[--channels n] input.bvs[b] output.wav\n"
+                 "       bitvm-render [options] --play input.bvs[b]\n";
 }
 
 template <typename T>
@@ -33,6 +34,7 @@ main (int argc, char** argv) {
     bitvm::RenderOptions          options;
     std::vector<std::string_view> paths;
     bool                          positional_only = false;
+    bool                          play            = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument (argv[i]);
         if (!positional_only && (argument == "--help" || argument == "-h")) {
@@ -41,6 +43,10 @@ main (int argc, char** argv) {
         }
         if (!positional_only && argument == "--") {
             positional_only = true;
+            continue;
+        }
+        if (!positional_only && argument == "--play") {
+            play = true;
             continue;
         }
         if (!positional_only && argument.starts_with ('-')) {
@@ -76,7 +82,7 @@ main (int argc, char** argv) {
             paths.push_back (argument);
         }
     }
-    if (paths.size() != 2) {
+    if (paths.size() != (play ? 1U : 2U)) {
         usage();
         return 2;
     }
@@ -86,9 +92,21 @@ main (int argc, char** argv) {
         return 1;
     }
     try {
-        bitvm::Engine         engine (config);
-        bitvm::OfflineBackend backend (config, paths[1]);
-        const auto            result = bitvm::render_score (engine, *score, backend, options);
+        bitvm::Engine                        engine (config);
+        std::unique_ptr<bitvm::AudioBackend> backend;
+        if (play) {
+            auto device = bitvm::open_device_output (
+                { config.sample_rate, config.out_channels, config.block_size }
+            );
+            if (!device) {
+                std::cerr << device.error().message << '\n';
+                return 1;
+            }
+            backend = std::move (*device);
+        } else {
+            backend = std::make_unique<bitvm::OfflineBackend> (config, paths[1]);
+        }
+        const auto result = bitvm::render_score (engine, *score, *backend, options);
         if (!result) {
             if (result.error().message_index != 0) {
                 std::cerr << "score message " << result.error().message_index << ": ";
