@@ -12,6 +12,7 @@ bitvm_tests = [
 wrap_malloc = host_machine.system() == 'linux'
 device_test_env = environment()
 if alsa_dep.found()
+  bitvm_tests += ['alsa_drain']
   device_test_env.set('ALSA_CONFIG_PATH', meson.current_source_dir() / 'alsa_null.conf')
   device_test_env.set('BITVM_TEST_AUDIO_DEVICE', '1')
 endif
