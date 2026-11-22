@@ -3,6 +3,7 @@ bitvm_tests = [
   'core',
   'dsp',
   'device',
+  'live_control',
   'offline',
   'rt',
 ]

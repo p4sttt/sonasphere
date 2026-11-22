@@ -1,6 +1,8 @@
 #include "bitvm/engine.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -76,6 +78,42 @@ struct Later {
         return lhs->order > rhs->order;
     }
 };
+struct AudioCounters {
+    std::uint64_t frame          = 0;
+    std::uint32_t nodes          = 0;
+    std::uint32_t groups         = 1;
+    std::uint64_t skipped        = 0;
+    std::uint64_t late_played    = 0;
+    std::uint64_t late_dropped   = 0;
+    std::uint64_t events_dropped = 0;
+};
+
+// each thread owns one slot. an exchange transfers ownership of the spare slot.
+class StatusSnapshots {
+public:
+    void
+    publish (AudioCounters counters) noexcept {
+        slots_[writer_] = counters;
+        writer_         = spare_.exchange (writer_ | kUnread, std::memory_order_acq_rel) & ~kUnread;
+    }
+
+    const AudioCounters&
+    latest () noexcept {
+        if ((spare_.load (std::memory_order_relaxed) & kUnread) != 0) {
+            reader_ = spare_.exchange (reader_, std::memory_order_acq_rel) & ~kUnread;
+        }
+        return slots_[reader_];
+    }
+
+private:
+    static constexpr unsigned kUnread = 4;
+    static_assert (std::atomic<unsigned>::is_always_lock_free);
+    std::array<AudioCounters, 3> slots_{};
+    unsigned                     reader_ = 0;
+    unsigned                     writer_ = 1;
+    std::atomic<unsigned>        spare_{ 2 };
+};
+
 struct Definition {
     std::shared_ptr<const CompiledGraph> graph;
     std::uint8_t                         owner = 0;
@@ -152,6 +190,23 @@ struct Engine::Impl {
     std::uint64_t                                 late_played    = 0;
     std::uint64_t                                 late_dropped   = 0;
     std::uint64_t                                 events_dropped = 0;
+
+    StatusSnapshots                snapshots;
+    std::array<std::uint64_t, 256> immediate_submitted{};
+    std::array<std::uint64_t, 256> immediate_completed{};
+
+    void
+    publish_status () noexcept {
+        snapshots.publish (
+            { frame,
+              node_tree.node_count(),
+              node_tree.group_count(),
+              skipped,
+              late_played,
+              late_dropped,
+              events_dropped }
+        );
+    }
 
     Node*
     find (NodeId id) const noexcept {
@@ -343,7 +398,7 @@ Engine::config () const noexcept {
 }
 std::uint64_t
 Engine::frame () const noexcept {
-    return impl_->frame;
+    return impl_->snapshots.latest().frame;
 }
 
 void
@@ -359,6 +414,9 @@ Engine::collect () {
             if (command.node) {
                 --impl_->owned_nodes;
             }
+        }
+        if (bundle->time == 0) {
+            ++impl_->immediate_completed[bundle->client];
         }
         delete bundle;
         --impl_->owned_bundles;
@@ -465,8 +523,22 @@ Engine::submit (std::uint8_t client, std::uint32_t seq, const proto::Bundle& bun
     }
     state.owned_nodes += created;
     ++state.owned_bundles;
+    if (bundle.time == 0) {
+        ++state.immediate_submitted[client];
+    }
     static_cast<void> (pending.release());
     return {};
+}
+
+SyncFence
+Engine::sync_fence (std::uint8_t client) const noexcept {
+    return { client, impl_->immediate_submitted[client] };
+}
+
+bool
+Engine::sync_ready (SyncFence fence) {
+    collect();
+    return impl_->immediate_completed[fence.client] >= fence.count;
 }
 
 void
@@ -508,17 +580,19 @@ Engine::process (std::span<float> output, std::uint32_t frames) noexcept {
         }
         ++state.frame;
     }
+    state.publish_status();
 }
 
 proto::StatusInfo
 Engine::status () const {
     const auto&       state = *impl_;
+    const auto&       audio = impl_->snapshots.latest();
     proto::StatusInfo info;
-    info.now_ns      = state.clock.ns_at (state.frame);
+    info.now_ns      = state.clock.ns_at (audio.frame);
     info.sample_rate = state.config.sample_rate;
     info.block_size  = state.config.block_size;
-    info.nodes       = state.node_tree.node_count();
-    info.groups      = state.node_tree.group_count();
+    info.nodes       = audio.nodes;
+    info.groups      = audio.groups;
     info.defs        = static_cast<std::uint32_t> (state.definitions.size());
     info.buffers     = static_cast<std::uint32_t> (
         std::ranges::count_if (state.buffers, [] (const Buffer& buffer) {
@@ -528,10 +602,10 @@ Engine::status () const {
     // completed work remains reserved until the control thread collects it.
     info.rt_queue_used     = static_cast<std::uint32_t> (state.owned_bundles);
     info.rt_queue_capacity = state.config.queue_capacity;
-    info.late_played       = state.late_played;
-    info.late_dropped      = state.late_dropped;
-    info.skipped           = state.skipped;
-    info.events_dropped    = state.events_dropped;
+    info.late_played       = audio.late_played;
+    info.late_dropped      = audio.late_dropped;
+    info.skipped           = audio.skipped;
+    info.events_dropped    = audio.events_dropped;
     return info;
 }
 
@@ -618,14 +692,11 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
             } else if constexpr (std::is_same_v<T, proto::Sync>) {
                 // offline control is quiescent: apply prior immediate work without a sample.
                 process ({}, 0);
-                collect();
-                for (const auto* pending : state.scheduled) {
-                    if (pending->client == client && pending->time == 0) {
-                        return fail (
-                            ErrorCode::context,
-                            "sync is pending: render through the next block boundary"
-                        );
-                    }
+                if (!sync_ready (sync_fence (client))) {
+                    return fail (
+                        ErrorCode::context,
+                        "sync is pending: render through the next block boundary"
+                    );
                 }
                 return proto::Empty{};
             } else if constexpr (std::is_same_v<T, proto::BusAlloc>) {
@@ -798,6 +869,7 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                     }
                 }
                 collect();
+                state.publish_status();
                 return proto::Empty{};
             }
         },

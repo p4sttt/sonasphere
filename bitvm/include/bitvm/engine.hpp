@@ -49,9 +49,15 @@ struct Notification {
     bool             played  = false;
 };
 
+/// marks the immediate bundles accepted for one client when sync was requested.
+struct SyncFence {
+    std::uint8_t  client;
+    std::uint64_t count;
+};
+
 /// prepares on one control thread and renders on one audio thread; no shared caller locks.
-/// call(), tree() and status() require a stopped audio thread. submit(), collect() and
-/// pop_notification() may run concurrently with process(). construction validates config.
+/// control methods may run concurrently with process(), except tree() and call() other
+/// than status. frame() and status() read the last completed callback's audio counters.
 class Engine {
 public:
     explicit Engine (EngineConfig config = {});
@@ -64,6 +70,10 @@ public:
     call (std::uint8_t client, const proto::CallCommand& command);
     std::expected<void, EngineError>
     submit (std::uint8_t client, std::uint32_t seq, const proto::Bundle& bundle);
+    /// captures and polls the audio part of sync without blocking either thread.
+    /// the server separately tracks earlier asynchronous resource calls.
+    SyncFence sync_fence (std::uint8_t client) const noexcept;
+    bool      sync_ready (SyncFence fence);
     /// interleaved output; size must be frames * out_channels; arbitrary callback sizes work.
     void process (std::span<float> output, std::uint32_t frames) noexcept;
     /// drains deferred deletion; only the control thread destroys prepared bundles and nodes.
