@@ -19,7 +19,10 @@ DSP-графы и точное исполнение команд. Их связ�
 - [x] Живой аудиосервер `bitvmd` и клиент `bitvmctl` для нескольких одновременных соединений;
 - [x] 20 DSP-юнитов, включая осцилляторы, шум, огибающие, фильтры, задержку, реверберацию, стереопанораму
   и воспроизведение многоканальных сэмплов с учётом частоты файла;
-- [ ] Дизайн и реализация языка sona, паттерны, темп, REPL и стандартная библиотека;
+- [x] Клиентская библиотека sona, автозапуск демона и восстановление графов, буферов, шин и групп;
+- [x] Построение инструментов на C++, календарь с упреждением и сменой партии со следующего
+  доступного такта, проверка метронома по WAV;
+- [ ] Дизайн и реализация языка sona, REPL и стандартная библиотека;
 - [ ] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций.
 
 Язык и CLI `sona` пока остаются каркасом. Подробная дорожная карта — в [архитектуре, §9](docs/architecture.md#9-дорожная-карта).
@@ -142,14 +145,15 @@ build/bitvm/bitvm-render --duration 2 examples/offline/ping.bvs build/ping.wav
 
 ## Тесты
 
-Отдельные наборы проверяют протокол и движок:
+Протокол, движок и клиентская среда имеют отдельные наборы тестов.
 
 ```bash
 meson test -C build --suite shared --print-errorlogs
 meson test -C build --suite bitvm --print-errorlogs
+meson test -C build --suite sona --print-errorlogs
 ```
 
-Набор `sona` пока пуст. Для AddressSanitizer и UndefinedBehaviorSanitizer:
+Сборка с AddressSanitizer и UndefinedBehaviorSanitizer выполняется следующими командами.
 
 ```bash
 meson setup build-asan -Dtests=enabled -Db_sanitize=address,undefined
@@ -175,7 +179,7 @@ meson test -C build-fuzz --suite fuzz --print-errorlogs
 |---------|------------|
 | [`shared/`](shared/README.md) | Общий протокол bitvm: команды, кодеки, GraphDef, каталог и транспорт |
 | [`bitvm/`](bitvm/README.md) | Аудиодвижок, offline-рендерер, демон `bitvmd` и клиент `bitvmctl` |
-| [`sona/`](sona/README.md) | Каркас языка и CLI; будущие паттерны, темп, планировщик и REPL |
+| [`sona/`](sona/README.md) | Клиент протокола, зеркало сцены, построитель графов и музыкальный планировщик |
 | [`stdlib/`](stdlib/README.md) | Место для будущей стандартной библиотеки sona |
 | [`examples/`](examples/README.md) | Рабочий пример offline-партитуры; примеры `.sona` появятся вместе с языком |
 | [`docs/`](docs/) | Архитектура, протокол и результаты этапов |
