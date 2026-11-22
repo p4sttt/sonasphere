@@ -175,7 +175,7 @@ TEST (TransportListen, ConnectAcceptAndExchange) {
     const auto hello = encode_ok (Message{ 1, Hello{ 0, 1, 42, 0, kEventMask, "test" } });
     ASSERT_TRUE (send_message (client->get(), hello).has_value());
     std::vector<std::byte> buf;
-    ASSERT_TRUE (recv_message (server->get(), buf).has_value());
+    ASSERT_TRUE (MessageReader{}.receive (server->get(), buf).has_value());
     EXPECT_EQ (decode (buf).value().seq, 1U);
 
     // both ends have the raised send buffer
@@ -197,7 +197,10 @@ TEST (TransportListen, AcceptedSocketsAreNonBlockingByDefault) {
     auto server = accept (*listener);
     ASSERT_TRUE (server.has_value());
     std::vector<std::byte> buf;
-    EXPECT_EQ (recv_message (server->get(), buf).error().kind, TransportErrc::would_block);
+    EXPECT_EQ (
+        MessageReader{}.receive (server->get(), buf).error().kind,
+        TransportErrc::would_block
+    );
 }
 
 TEST (TransportListen, StaleSocketFileIsReplaced) {
@@ -228,6 +231,7 @@ TEST (TransportListen, RunningServerIsNotReplaced) {
     EXPECT_TRUE (connect (path).has_value());
 }
 
+#ifdef __linux__
 TEST (TransportListen, FullAcceptQueueDoesNotBlockTheExistingServerProbe) {
     TempDir    tmp;
     const auto path     = tmp.path() + "/d/s.sock";
@@ -265,6 +269,8 @@ TEST (TransportListen, FullAcceptQueueDoesNotBlockTheExistingServerProbe) {
     EXPECT_TRUE (accept (*listener).has_value());
     EXPECT_TRUE (connect (path).has_value());
 }
+
+#endif
 
 TEST (TransportListen, RegularFilesAreLeftAlone) {
     TempDir    tmp;
@@ -305,3 +311,41 @@ TEST (TransportListen, PathMustFitSockaddr) {
     ASSERT_FALSE (c.has_value());
     EXPECT_EQ (c.error().kind, TransportErrc::path_too_long);
 }
+
+#ifdef __APPLE__
+TEST (TransportStream, PartialEventFinishesBeforeTheNextMessage) {
+    int descriptors[2];
+    ASSERT_EQ (socketpair (AF_UNIX, SOCK_STREAM, 0, descriptors), 0);
+    Fd sender (descriptors[0]), receiver (descriptors[1]);
+    ASSERT_TRUE (set_non_blocking (sender.get(), true));
+    ASSERT_TRUE (set_non_blocking (receiver.get(), true));
+    int size = 1024;
+    ASSERT_EQ (setsockopt (sender.get(), SOL_SOCKET, SO_SNDBUF, &size, sizeof (size)), 0);
+    ASSERT_EQ (setsockopt (receiver.get(), SOL_SOCKET, SO_RCVBUF, &size, sizeof (size)), 0);
+    std::vector<std::byte> frame (kMaxMessage, std::byte{ 0 });
+    frame[2] = std::byte{ 1 };
+    EventWriter writer;
+    ASSERT_TRUE (writer.send (sender.get(), frame));
+    const auto next    = encode_ok (Message{ 2, Call{ Sync{} } });
+    auto       blocked = writer.send (sender.get(), next);
+    ASSERT_FALSE (blocked);
+    EXPECT_EQ (blocked.error().kind, TransportErrc::would_block);
+    MessageReader          reader;
+    std::vector<std::byte> bytes;
+    for (std::size_t i = 0; i < kMaxMessage; ++i) {
+        auto got = reader.receive (receiver.get(), bytes);
+        if (got) {
+            break;
+        }
+        ASSERT_EQ (got.error().kind, TransportErrc::would_block);
+        auto flush = writer.flush (sender.get());
+        if (!flush) {
+            ASSERT_EQ (flush.error().kind, TransportErrc::would_block);
+        }
+    }
+    ASSERT_EQ (bytes, frame);
+    ASSERT_TRUE (writer.send (sender.get(), next));
+    ASSERT_TRUE (reader.receive (receiver.get(), bytes));
+    EXPECT_EQ (bytes, next);
+}
+#endif

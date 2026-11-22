@@ -1126,4 +1126,52 @@ assemble (std::string_view text, TextContext& ctx) {
     return assembler.run (text);
 }
 
+std::size_t
+message_text_size (std::string_view text) noexcept {
+    unsigned   braces      = 0;
+    bool       quoted      = false;
+    bool       escaped     = false;
+    bool       comment     = false;
+    const auto token_space = [] (char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+    };
+    for (std::size_t position = 0; position <= text.size(); ++position) {
+        const char ch = position == text.size() ? '\n' : text[position];
+        if (ch == '\n') {
+            comment = false;
+            if (braces == 0 || position == text.size()) {
+                return position + (position < text.size() ? 1 : 0);
+            }
+
+            continue;
+        }
+        if (comment) {
+            continue;
+        }
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                quoted = false;
+            }
+        } else if (ch == '"') {
+            quoted = true;
+        } else if (ch == '#') {
+            comment = true;
+        } else if ((ch == '{' || ch == '}') &&
+                   (position == 0 || token_space (text[position - 1])) &&
+                   (position + 1 == text.size() || token_space (text[position + 1]) ||
+                    text[position + 1] == '#')) {
+            if (ch == '{') {
+                ++braces;
+            } else if (braces != 0) {
+                --braces;
+            }
+        }
+    }
+    return text.size();
+}
+
 }  // namespace bitvm::proto

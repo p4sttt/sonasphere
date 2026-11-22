@@ -19,10 +19,21 @@ struct BackendError {
     std::string message;
 };
 
-/// output pulled by a non-rt render driver; write and finish may allocate and perform i/o.
+/// estimated time until the next written frame is heard, and cumulative device underruns.
+struct OutputTiming {
+    std::int64_t  delay_ns    = 0;
+    std::uint64_t xruns       = 0;
+    std::int64_t  observed_ns = 0;
+};
+
+/// write, timing and finish run on the output driver outside the dsp callback.
 class AudioBackend {
 public:
     explicit AudioBackend (AudioOutputConfig config = {}) : config_ (config) {}
+    virtual OutputTiming
+    timing () noexcept {
+        return {};
+    }
     virtual ~AudioBackend () = default;
     virtual const AudioOutputConfig&
     output_config () const noexcept {

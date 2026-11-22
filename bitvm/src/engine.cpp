@@ -3,19 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#ifdef BITVM_HAVE_SNDFILE
-    #include <sndfile.h>
-#endif
+#include "bitvm/sample.hpp"
 
 #include "bitvm/buses.hpp"
 #include "bitvm/graph.hpp"
@@ -57,6 +56,7 @@ struct PreparedCommand {
     std::unique_ptr<Node> node;
 };
 struct PreparedBundle {
+    std::uint64_t                session        = 0;
     std::uint8_t                 client         = 0;
     std::uint32_t                seq            = 0;
     std::int64_t                 time           = 0;
@@ -79,6 +79,7 @@ struct Later {
     }
 };
 struct AudioCounters {
+    std::int64_t  now_ns         = 0;
     std::uint64_t frame          = 0;
     std::uint32_t nodes          = 0;
     std::uint32_t groups         = 1;
@@ -191,14 +192,61 @@ struct Engine::Impl {
     std::uint64_t                                 late_dropped   = 0;
     std::uint64_t                                 events_dropped = 0;
 
-    StatusSnapshots                snapshots;
+    StatusSnapshots snapshots;
+    bool            live = false;
+    enum class Maintenance {
+        idle,
+        tree,
+        reset,
+        clear_buses,
+        executing
+    };
+    std::atomic<Maintenance>   maintenance{ Maintenance::idle };
+    proto::Tree                query{};
+    proto::TreeInfo            tree_result;
+    bool                       tree_found = false;
+    std::vector<std::uint32_t> clearing;
+    std::uint8_t               resetting = 0;
+
+    bool
+    maintain (Maintenance task) {
+        if (!live) {
+            apply_maintenance (task);
+            return true;
+        }
+        maintenance.store (task, std::memory_order_release);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (2);
+        while (maintenance.load (std::memory_order_acquire) != Maintenance::idle) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                auto expected = task;
+                if (maintenance.compare_exchange_strong (expected, Maintenance::idle)) {
+                    return false;
+                }
+            }
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        }
+        return true;
+    }
+    void
+    service () noexcept {
+        auto task = maintenance.load (std::memory_order_acquire);
+        if (task != Maintenance::idle &&
+            maintenance.compare_exchange_strong (task, Maintenance::executing)) {
+            apply_maintenance (task);
+            publish_status();
+            maintenance.store (Maintenance::idle, std::memory_order_release);
+        }
+    }
+    void apply_maintenance (Maintenance task) noexcept;
+
     std::array<std::uint64_t, 256> immediate_submitted{};
     std::array<std::uint64_t, 256> immediate_completed{};
 
     void
     publish_status () noexcept {
         snapshots.publish (
-            { frame,
+            { clock.ns_at (frame),
+              frame,
               node_tree.node_count(),
               node_tree.group_count(),
               skipped,
@@ -339,7 +387,8 @@ struct Engine::Impl {
             auto* bundle = scheduled.back();
             scheduled.pop_back();
             bool dropped = false;
-            if (bundle->time != 0 && bundle->target < frame) {
+            if (bundle->time != 0 &&
+                (bundle->target < frame || (frame == 0 && bundle->time < clock.ns_at (0)))) {
                 const auto late = clock.ns_at (frame) - bundle->time;
                 dropped         = late > config.late_tolerance_ns;
                 if (dropped) {
@@ -351,6 +400,7 @@ struct Engine::Impl {
                 event.kind    = Notification::Kind::late;
                 event.client  = bundle->client;
                 event.seq     = bundle->seq;
+                event.session = bundle->session;
                 event.late_ns = late;
                 event.played  = !dropped;
                 notify (event);
@@ -369,12 +419,13 @@ struct Engine::Impl {
                             }
                         }
                         Notification event;
-                        event.kind   = Notification::Kind::error;
-                        event.client = bundle->client;
-                        event.seq    = bundle->seq;
-                        event.index  = static_cast<std::uint16_t> (i);
-                        event.opcode = proto::opcode_of (command.command);
-                        event.code   = error;
+                        event.kind    = Notification::Kind::error;
+                        event.client  = bundle->client;
+                        event.seq     = bundle->seq;
+                        event.session = bundle->session;
+                        event.index   = static_cast<std::uint16_t> (i);
+                        event.opcode  = proto::opcode_of (command.command);
+                        event.code    = error;
                         notify (event);
                         break;
                     }
@@ -435,8 +486,15 @@ Engine::graph_definition (std::uint32_t def) const noexcept {
 }
 
 std::expected<void, EngineError>
-Engine::submit (std::uint8_t client, std::uint32_t seq, const proto::Bundle& bundle) {
-    collect();
+Engine::submit (
+    std::uint8_t         client,
+    std::uint32_t        seq,
+    const proto::Bundle& bundle,
+    std::uint64_t        session
+) {
+    if (!impl_->live) {
+        collect();
+    }
     auto& state = *impl_;
     if (client == 0) {
         return fail (ErrorCode::id_range, "client zero is reserved");
@@ -450,11 +508,12 @@ Engine::submit (std::uint8_t client, std::uint32_t seq, const proto::Bundle& bun
     if (state.owned_bundles >= state.config.queue_capacity) {
         return fail (ErrorCode::limit, "rt queue is full");
     }
-    auto pending    = std::make_unique<PreparedBundle>();
-    pending->client = client;
-    pending->seq    = seq;
-    pending->time   = bundle.time;
-    pending->order  = state.order++;
+    auto pending     = std::make_unique<PreparedBundle>();
+    pending->client  = client;
+    pending->seq     = seq;
+    pending->session = session;
+    pending->time    = bundle.time;
+    pending->order   = state.order++;
     pending->commands.reserve (bundle.commands.size());
     pending->created.reserve (bundle.commands.size());
     std::size_t created = 0;
@@ -537,7 +596,9 @@ Engine::sync_fence (std::uint8_t client) const noexcept {
 
 bool
 Engine::sync_ready (SyncFence fence) {
-    collect();
+    if (!impl_->live) {
+        collect();
+    }
     return impl_->immediate_completed[fence.client] >= fence.count;
 }
 
@@ -551,6 +612,9 @@ Engine::process (std::span<float> output, std::uint32_t frames) noexcept {
     }
     state.receive();
     state.apply_due();
+    if (state.live) {
+        state.service();
+    }
     for (std::uint32_t i = 0; i < frames; ++i) {
         const auto offset = static_cast<std::uint16_t> (state.frame % state.config.block_size);
         if (offset == 0) {
@@ -588,7 +652,7 @@ Engine::status () const {
     const auto&       state = *impl_;
     const auto&       audio = impl_->snapshots.latest();
     proto::StatusInfo info;
-    info.now_ns      = state.clock.ns_at (audio.frame);
+    info.now_ns      = audio.now_ns;
     info.sample_rate = state.config.sample_rate;
     info.block_size  = state.config.block_size;
     info.nodes       = audio.nodes;
@@ -611,46 +675,132 @@ Engine::status () const {
 
 std::expected<proto::TreeInfo, EngineError>
 Engine::tree (NodeId id, std::uint16_t depth) const {
-    auto* root = impl_->find (id);
-    if (!root) {
+    auto& state = *impl_;
+    state.tree_result.entries.clear();
+    state.tree_result.entries.reserve (
+        std::min<std::size_t> (state.config.max_nodes + 1, (proto::kMaxMessage - 21) / 14)
+    );
+    state.tree_result.truncated = false;
+    state.tree_found            = false;
+    state.query                 = { id, depth };
+    if (!state.maintain (Impl::Maintenance::tree)) {
+        return fail (ErrorCode::io, "audio callback stopped");
+    }
+    if (!state.tree_found) {
         return fail (ErrorCode::not_found, "tree root not found");
     }
-    proto::TreeInfo       info;
-    auto*                 current     = root;
-    std::uint32_t         level       = 0;
-    constexpr std::size_t kMaxEntries = (proto::kMaxMessage - 21) / 14;
-    while (current) {
-        if (info.entries.size() == kMaxEntries) {
-            info.truncated = true;
-            break;
+    return std::move (state.tree_result);
+}
+
+void
+Engine::Impl::apply_maintenance (Maintenance task) noexcept {
+    if (task == Maintenance::tree) {
+        auto* root = find (query.root);
+        if (!root) {
+            return;
         }
-        info.entries.push_back (
-            { current->id,
-              current == root ? proto::kNoParent : current->parent->id,
-              current->synth ? proto::NodeKind::synth : proto::NodeKind::group,
-              current->def,
-              current->running }
-        );
-        if (current->first && (depth == 0 || level < depth)) {
-            current = current->first;
-            ++level;
-            continue;
+        tree_found                        = true;
+        auto&                 info        = tree_result;
+        auto*                 current     = root;
+        std::uint32_t         level       = 0;
+        constexpr std::size_t kMaxEntries = (proto::kMaxMessage - 21) / 14;
+        while (current) {
+            if (info.entries.size() == kMaxEntries) {
+                info.truncated = true;
+                break;
+            }
+            info.entries.push_back (
+                { current->id,
+                  current == root ? proto::kNoParent : current->parent->id,
+                  current->synth ? proto::NodeKind::synth : proto::NodeKind::group,
+                  current->def,
+                  current->running }
+            );
+            if (current->first && (query.depth == 0 || level < query.depth)) {
+                current = current->first;
+                ++level;
+                continue;
+            }
+            while (current != root && !current->next) {
+                current = current->parent;
+                --level;
+            }
+            if (current == root) {
+                break;
+            }
+            current = current->next;
         }
-        while (current != root && !current->next) {
-            current = current->parent;
-            --level;
-        }
-        if (current == root) {
-            break;
-        }
-        current = current->next;
+        return;
     }
-    return info;
+    for (auto bus : clearing) {
+        buses.write_control (bus, 0.F);
+    }
+    if (task != Maintenance::reset) {
+        return;
+    }
+    std::erase_if (scheduled, [&] (PreparedBundle* pending) {
+        if (pending->client == resetting) {
+            if (!completed.try_push (pending)) {
+                std::terminate();
+            }
+            return true;
+        }
+        return false;
+    });
+    std::make_heap (scheduled.begin(), scheduled.end(), Later{});
+    for (auto* node = node_tree.root().first; node;) {
+        auto* next = NodeTree::after_subtree (node);
+        if (node->id >> proto::kClientIdShift == resetting) {
+            remove (node);
+        } else if (node->first) {
+            next = node->first;
+        }
+        node = next;
+    }
+}
+
+void
+Engine::start_live (std::int64_t origin_ns) {
+    impl_->clock = TimeMap (config().sample_rate, origin_ns);
+    impl_->live  = true;
+}
+void
+Engine::observe_presentation (std::int64_t ns, bool discontinuity) noexcept {
+    auto& s = *impl_;
+    s.clock.observe (s.frame, ns, discontinuity || s.frame == 0);
+    for (auto* b : s.scheduled) {
+        if (b->time != 0) {
+            b->target = s.clock.frame_at (b->time);
+        }
+    }
+    std::make_heap (s.scheduled.begin(), s.scheduled.end(), Later{});
+}
+std::expected<proto::CallResult, EngineError>
+Engine::install_sample (std::uint8_t client, LoadedSample sample) {
+    if (client == 0) {
+        return fail (ErrorCode::id_range, "client zero is reserved");
+    }
+    if (!sample.frames || !sample.channels || sample.channels > 16 || !sample.sample_rate ||
+        static_cast<std::uint64_t> (sample.frames) * sample.channels != sample.samples.size()) {
+        return fail (ErrorCode::invalid_arg, "invalid sample shape");
+    }
+    auto& s     = *impl_;
+    auto  slot  = std::ranges::find (s.buffers, 0, &Buffer::owner);
+    auto  bytes = sample.samples.size() * sizeof (float);
+    if (slot == s.buffers.end() || bytes > s.config.buffer_bytes - s.buffer_used) {
+        return fail (ErrorCode::limit, "buffer limit");
+    }
+    const auto id = static_cast<std::uint32_t> (slot - s.buffers.begin());
+    *slot         = { std::move (sample.samples), client };
+    s.buffer_used += bytes;
+    return proto::BufLoaded{ id, sample.frames, sample.channels, sample.sample_rate };
 }
 
 std::expected<proto::CallResult, EngineError>
 Engine::call (std::uint8_t client, const proto::CallCommand& command) {
-    collect();
+    if (!impl_->live) {
+        collect();
+    }
     if (client == 0) {
         return fail (ErrorCode::id_range, "client zero is reserved");
     }
@@ -669,6 +819,9 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                 auto compiled = CompiledGraph::compile (*graph);
                 if (!compiled) {
                     return fail (ErrorCode::graph, compiled.error().message);
+                }
+                if (state.definitions.size() >= 4096) {
+                    return fail (ErrorCode::limit, "definition table is full");
                 }
                 if (state.next_def == 0) {
                     return fail (ErrorCode::limit, "graph numbers exhausted");
@@ -690,6 +843,9 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                 }
                 return *result;
             } else if constexpr (std::is_same_v<T, proto::Sync>) {
+                if (state.live) {
+                    return fail (ErrorCode::context, "use a live sync fence");
+                }
                 // offline control is quiescent: apply prior immediate work without a sample.
                 process ({}, 0);
                 if (!sync_ready (sync_fence (client))) {
@@ -727,11 +883,17 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                     return fail (ErrorCode::not_found, "bus allocation not found");
                 }
                 const auto count = allocations[value.base].count;
+                if (value.kind == proto::BusKind::control) {
+                    state.clearing.clear();
+                    for (std::uint32_t i = 0; i < count; ++i) {
+                        state.clearing.push_back (value.base + i);
+                    }
+                    if (!state.maintain (Impl::Maintenance::clear_buses)) {
+                        return fail (ErrorCode::io, "audio callback stopped");
+                    }
+                }
                 for (std::size_t i = value.base; i < value.base + count; ++i) {
                     allocations[i] = {};
-                    if (value.kind == proto::BusKind::control) {
-                        state.buses.write_control (static_cast<std::uint32_t> (i), 0.F);
-                    }
                 }
                 return proto::Empty{};
             } else if constexpr (std::is_same_v<T, proto::BufAlloc> ||
@@ -743,76 +905,23 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                 if (id == state.buffers.size()) {
                     return fail (ErrorCode::limit, "buffer table is full");
                 }
-                std::uint32_t frames      = 0;
-                std::uint32_t sample_rate = state.config.sample_rate;
-                std::uint16_t channels    = 0;
-#ifdef BITVM_HAVE_SNDFILE
-                SF_INFO info{};
-                using SoundFile = std::unique_ptr<SNDFILE, decltype (&sf_close)>;
-                SoundFile file (nullptr, &sf_close);
-#endif
-                if constexpr (std::is_same_v<T, proto::BufAlloc>) {
-                    frames   = value.frames;
-                    channels = value.channels;
-                    if (frames == 0 || channels == 0 || channels > 16) {
+                if constexpr (std::is_same_v<T, proto::BufLoad>) {
+                    auto sample =
+                        read_sample (value, state.config.buffer_bytes - state.buffer_used);
+                    if (!sample) {
+                        return std::unexpected (sample.error());
+                    }
+                    return install_sample (client, std::move (*sample));
+                } else {
+                    if (value.frames == 0 || value.channels == 0 || value.channels > 16) {
                         return fail (ErrorCode::invalid_arg, "invalid buffer shape");
                     }
-                } else {
-#ifdef BITVM_HAVE_SNDFILE
-                    file.reset (sf_open (value.path.c_str(), SFM_READ, &info));
-                    if (!file) {
-                        const auto reason = sf_error (nullptr);
-                        const bool format = reason == SF_ERR_UNRECOGNISED_FORMAT ||
-                                            reason == SF_ERR_MALFORMED_FILE ||
-                                            reason == SF_ERR_UNSUPPORTED_ENCODING;
-                        return fail (
-                            format ? ErrorCode::format : ErrorCode::io,
-                            format ? "unsupported or malformed sample format" :
-                                     "cannot open sample file"
-                        );
+                    const auto count = static_cast<std::uint64_t> (value.frames) * value.channels;
+                    if (count > (state.config.buffer_bytes - state.buffer_used) / sizeof (float)) {
+                        return fail (ErrorCode::limit, "buffer memory limit");
                     }
-                    if (info.channels < 1 || info.channels > 16 || info.samplerate < 1 ||
-                        info.frames < 0) {
-                        return fail (ErrorCode::format, "invalid sample format");
-                    }
-                    if (value.start >= static_cast<std::uint64_t> (info.frames)) {
-                        return fail (ErrorCode::invalid_arg, "sample start outside file");
-                    }
-                    const auto available = static_cast<std::uint64_t> (info.frames) - value.start;
-                    const auto requested = value.frames == 0 ?
-                                               available :
-                                               std::min<std::uint64_t> (available, value.frames);
-                    if (requested > std::numeric_limits<std::uint32_t>::max()) {
-                        return fail (ErrorCode::limit, "sample is too long");
-                    }
-                    frames      = static_cast<std::uint32_t> (requested);
-                    channels    = static_cast<std::uint16_t> (info.channels);
-                    sample_rate = static_cast<std::uint32_t> (info.samplerate);
-#else
-                    return fail (ErrorCode::unsupported, "sample file loading is disabled");
-#endif
-                }
-                const auto bytes = static_cast<std::uint64_t> (frames) * channels * sizeof (float);
-                if (bytes > state.config.buffer_bytes - state.buffer_used) {
-                    return fail (ErrorCode::limit, "buffer memory limit");
-                }
-                std::vector<float> samples (static_cast<std::size_t> (frames) * channels);
-                if constexpr (std::is_same_v<T, proto::BufLoad>) {
-#ifdef BITVM_HAVE_SNDFILE
-                    if (sf_seek (file.get(), value.start, SEEK_SET) < 0 ||
-                        sf_readf_float (file.get(), samples.data(), frames) != frames) {
-                        return fail (ErrorCode::io, "cannot read sample file");
-                    }
-#endif
-                }
-                state.buffers[id] = { std::move (samples), client };
-                state.buffer_used += bytes;
-                if constexpr (std::is_same_v<T, proto::BufLoad>) {
-                    return proto::BufLoaded{ static_cast<std::uint32_t> (id),
-                                             frames,
-                                             channels,
-                                             sample_rate };
-                } else {
+                    state.buffers[id] = { std::vector<float> (count), client };
+                    state.buffer_used += count * sizeof (float);
                     return proto::BufAllocated{ static_cast<std::uint32_t> (id) };
                 }
             } else if constexpr (std::is_same_v<T, proto::BufFree>) {
@@ -823,26 +932,18 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                 state.buffers[value.buf] = {};
                 return proto::Empty{};
             } else if constexpr (std::is_same_v<T, proto::ClientReset>) {
-                process ({}, 0);
-                // reset cancels this client's queued notes as well as its current resources.
-                std::erase_if (state.scheduled, [&] (PreparedBundle* pending) {
-                    if (pending->client == client) {
-                        if (!state.completed.try_push (pending)) {
-                            std::terminate();
-                        }
-                        return true;
+                state.clearing.clear();
+                for (std::size_t i = 0; i < state.control_alloc.size(); ++i) {
+                    if (state.control_alloc[i].owner == client) {
+                        state.clearing.push_back (static_cast<std::uint32_t> (i));
                     }
-                    return false;
-                });
-                std::make_heap (state.scheduled.begin(), state.scheduled.end(), Later{});
-                for (auto* node = state.node_tree.root().first; node;) {
-                    auto* next = NodeTree::after_subtree (node);
-                    if (node->id >> proto::kClientIdShift == client) {
-                        state.remove (node);
-                    } else if (node->first) {
-                        next = node->first;
-                    }
-                    node = next;
+                }
+                state.resetting = client;
+                if (!state.live) {
+                    process ({}, 0);
+                }
+                if (!state.maintain (Impl::Maintenance::reset)) {
+                    return fail (ErrorCode::io, "audio callback stopped");
                 }
                 std::erase_if (state.definitions, [&] (const auto& item) {
                     return item.second.owner == client;
@@ -862,14 +963,13 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                         }
                         if (allocations[i].owner == client) {
                             allocations[i] = {};
-                            if (kind == proto::BusKind::control) {
-                                state.buses.write_control (static_cast<std::uint32_t> (i), 0.F);
-                            }
                         }
                     }
                 }
                 collect();
-                state.publish_status();
+                if (!state.live) {
+                    state.publish_status();
+                }
                 return proto::Empty{};
             }
         },

@@ -56,6 +56,9 @@ struct TextContext {
     std::function<std::expected<std::string, std::string> (std::string_view path)> read_file;
 };
 
+/// bytes in the first text message or comment line, including its newline.
+std::size_t message_text_size (std::string_view text) noexcept;
+
 /// @brief assembles any number of messages.
 /// @param text the source; comments and blank lines are skipped
 /// @param ctx time base, name lookups and file loader; `next_seq` is advanced for every

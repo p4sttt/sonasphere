@@ -30,6 +30,7 @@ bitvm_lib = static_library(
   'src/graph.cpp',
   'src/node_tree.cpp',
   'src/score.cpp',
+  'src/sample.cpp',
   'src/time_map.cpp',
   include_directories: bitvm_inc,
   dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep] + device_deps,
@@ -42,7 +43,10 @@ bitvm_dep = declare_dependency(
   dependencies: [bitvm_proto_dep, threads_dep, sndfile_dep] + device_deps,
 )
 
-executable('bitvmd', 'bitvmd/main.cpp', dependencies: bitvm_dep, install: true)
+live_sources = files('bitvmd/server.cpp', 'bitvmd/playback.cpp', 'bitvmd/read_poller.cpp')
+daemon = executable('bitvmd', 'bitvmd/main.cpp', live_sources, dependencies: bitvm_dep, install: true)
+
+ctl = executable('bitvmctl', 'tools/ctl.cpp', dependencies: [bitvm_proto_dep, threads_dep], install: true)
 
 executable('bitvm-render', 'tools/render.cpp', dependencies: bitvm_dep, install: true)
 

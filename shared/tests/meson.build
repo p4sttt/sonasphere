@@ -8,11 +8,12 @@ proto_tests = [
   'text_errors',
   'text_golden',
   'types_names',
+  'transport_path',
   'validate_rules',
 ]
 
 if has_seqpacket_transport
-  proto_tests += ['transport_path', 'transport_socketpair']
+  proto_tests += ['transport_socketpair']
 endif
 
 test_args = ['-DBITVM_TEST_DATA_DIR="' + meson.current_source_dir() / 'data' + '"']

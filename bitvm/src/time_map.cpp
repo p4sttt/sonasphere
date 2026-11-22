@@ -46,12 +46,12 @@ TimeMap::ns_at (std::uint64_t frame) const noexcept {
 }
 
 void
-TimeMap::observe (std::uint64_t frame, std::int64_t time_ns) noexcept {
+TimeMap::observe (std::uint64_t frame, std::int64_t time_ns, bool discontinuity) noexcept {
     if (time_ns < 0) {
         return;
     }
     const auto predicted  = ns_at (frame);
-    const auto correction = (time_ns - predicted) / 16;
+    const auto correction = (time_ns - predicted) / (discontinuity ? 1 : 16);
     if (correction > 0) {
         origin_ns_ += std::min (correction, kMaxTime - origin_ns_);
     } else {

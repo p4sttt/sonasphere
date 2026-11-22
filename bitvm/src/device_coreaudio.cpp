@@ -1,6 +1,7 @@
 #include "device_output.hpp"
 
 #include <AudioToolbox/AudioToolbox.h>
+#include <mach/mach_time.h>
 
 #include <algorithm>
 #include <array>
@@ -34,12 +35,16 @@ public:
 
     ~CoreAudioOutput () override {
         if (queue_) {
+            if (timeline_) {
+                AudioQueueDisposeTimeline (queue_, timeline_);
+            }
             AudioQueueDispose (queue_, true);
         }
     }
 
     std::expected<void, BackendError>
     open () {
+        mach_timebase_info (&timebase_);
         AudioStreamBasicDescription format{};
         format.mFormatID         = kAudioFormatLinearPCM;
         format.mFormatFlags      = kAudioFormatFlagsNativeFloatPacked;
@@ -54,6 +59,10 @@ public:
             return queue_error ("open default output", status);
         }
         const auto capacity = std::max (1U, config_.sample_rate / 100) * format.mBytesPerFrame;
+        status              = AudioQueueCreateTimeline (queue_, &timeline_);
+        if (status != noErr) {
+            return queue_error ("create output timeline", status);
+        }
         for (auto& slot : slots_) {
             status = AudioQueueAllocateBuffer (queue_, capacity, &slot.buffer);
             if (status != noErr) {
@@ -62,6 +71,49 @@ public:
             slot.buffer->mUserData = &slot;
         }
         return {};
+    }
+
+    OutputTiming
+    timing () noexcept override {
+        AudioTimeStamp stamp{};
+        Boolean        discontinuity = false;
+        if (started_ &&
+            AudioQueueGetCurrentTime (queue_, timeline_, &stamp, &discontinuity) == noErr &&
+            (stamp.mFlags & kAudioTimeStampSampleTimeValid)) {
+            auto played = static_cast<std::int64_t> (stamp.mSampleTime);
+            if (stamp.mFlags & kAudioTimeStampHostTimeValid) {
+                const double delta_ticks = static_cast<double> (mach_absolute_time()) -
+                                           static_cast<double> (stamp.mHostTime);
+                played += static_cast<std::int64_t> (
+                    delta_ticks * timebase_.numer / timebase_.denom * config_.sample_rate / 1e9
+                );
+            }
+            if (discontinuity) {
+                std::int64_t queued = used_;
+                for (auto& slot : slots_) {
+                    if (slot.queued.load (std::memory_order_acquire)) {
+                        queued += slot.buffer->mAudioDataByteSize;
+                    }
+                }
+                submitted_ = played + queued / (static_cast<std::int64_t> (sizeof (float)) *
+                                                config_.channels);
+                ++xruns_;
+            }
+            if (played > submitted_ && !starved_) {
+                ++xruns_;
+                starved_ = true;
+            }
+            if (played <= submitted_) {
+                starved_ = false;
+            }
+            if (played > submitted_) {
+                submitted_ = played;
+            }
+            return { (submitted_ - played) * 1000000000 / config_.sample_rate, xruns_ };
+        }
+        const auto queued =
+            std::min<std::int64_t> (submitted_, 3 * std::max (1U, config_.sample_rate / 100));
+        return { queued * 1000000000 / config_.sample_rate, xruns_ };
     }
 
     std::expected<void, BackendError>
@@ -88,6 +140,7 @@ public:
             auto*      destination = static_cast<std::byte*> (slot.buffer->mAudioData);
             std::memcpy (destination + used_, bytes.data(), count);
             used_ += static_cast<UInt32> (count);
+            submitted_ += count / (sizeof (float) * config_.channels);
             bytes = bytes.subspan (count);
             if (used_ == capacity) {
                 if (auto result = enqueue(); !result) {
@@ -135,6 +188,13 @@ public:
                 }
                 std::this_thread::sleep_for (1ms);
             }
+        }
+        if (timeline_) {
+            const auto status = AudioQueueDisposeTimeline (queue_, timeline_);
+            if (status != noErr) {
+                return queue_error ("dispose output timeline", status);
+            }
+            timeline_ = nullptr;
         }
         const auto status = AudioQueueDispose (queue_, true);
         if (status != noErr) {
@@ -184,11 +244,16 @@ private:
         return {};
     }
 
-    AudioQueueRef       queue_ = nullptr;
-    std::array<Slot, 3> slots_{};
-    std::size_t         next_    = 0;
-    UInt32              used_    = 0;
-    bool                started_ = false;
+    mach_timebase_info_data_t timebase_{};
+    AudioQueueTimelineRef     timeline_  = nullptr;
+    std::int64_t              submitted_ = 0;
+    bool                      starved_   = false;
+    std::uint64_t             xruns_     = 0;
+    AudioQueueRef             queue_     = nullptr;
+    std::array<Slot, 3>       slots_{};
+    std::size_t               next_    = 0;
+    UInt32                    used_    = 0;
+    bool                      started_ = false;
 };
 
 }  // namespace

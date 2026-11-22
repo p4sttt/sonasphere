@@ -120,86 +120,43 @@ parse_score (std::string_view text, const std::filesystem::path& source_path) {
         return read_text (result.directory / std::filesystem::path (path));
     };
 
-    std::size_t start       = 0;
-    std::size_t line        = 1;
-    std::size_t start_line  = 1;
-    unsigned    braces      = 0;
-    bool        quoted      = false;
-    bool        escaped     = false;
-    bool        comment     = false;
-    const auto  token_space = [] (char ch) {
-        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
-    };
-    for (std::size_t position = 0; position <= text.size(); ++position) {
-        const char ch = position == text.size() ? '\n' : text[position];
-        if (ch == '\n') {
-            comment = false;
-            if (braces == 0 || position == text.size()) {
-                const auto length   = position - start + (position < text.size() ? 1 : 0);
-                auto       messages = proto::assemble (text.substr (start, length), context);
-                if (!messages) {
-                    auto text_error = messages.error();
-                    text_error.line += start_line - 1;
-                    return error (proto::to_string (text_error), result.messages.size() + 1);
-                }
-                for (auto& message : *messages) {
-                    if (const auto* call = std::get_if<proto::Call> (&message.body)) {
-                        if (const auto* load = std::get_if<proto::DefLoad> (&call->command)) {
-                            if (const auto graph = proto::decode_graph (load->graph)) {
-                                auto& params = names[next_def];
-                                for (const auto& param : graph->params) {
-                                    params.push_back (param.name);
-                                }
-                            }
-                            ++next_def;
-                        } else if (std::holds_alternative<proto::ClientReset> (call->command)) {
-                            nodes.clear();
-                        }
-                    } else if (const auto* bundle = std::get_if<proto::Bundle> (&message.body)) {
-                        for (const auto& command : bundle->commands) {
-                            if (const auto* node = std::get_if<proto::NodeNew> (&command)) {
-                                nodes[node->id] = node->def;
-                            } else if (const auto* freed =
-                                           std::get_if<proto::NodeFree> (&command)) {
-                                for (const auto id : freed->ids) {
-                                    nodes.erase (id);
-                                }
-                            }
+    std::size_t start_line = 1;
+    while (!text.empty()) {
+        const auto length   = proto::message_text_size (text);
+        auto       messages = proto::assemble (text.substr (0, length), context);
+        if (!messages) {
+            auto text_error = messages.error();
+            text_error.line += start_line - 1;
+            return error (proto::to_string (text_error), result.messages.size() + 1);
+        }
+        for (auto& message : *messages) {
+            if (const auto* call = std::get_if<proto::Call> (&message.body)) {
+                if (const auto* load = std::get_if<proto::DefLoad> (&call->command)) {
+                    if (const auto graph = proto::decode_graph (load->graph)) {
+                        auto& params = names[next_def];
+                        for (const auto& param : graph->params) {
+                            params.push_back (param.name);
                         }
                     }
-                    result.messages.push_back (std::move (message));
+                    ++next_def;
+                } else if (std::holds_alternative<proto::ClientReset> (call->command)) {
+                    nodes.clear();
                 }
-                start      = position + 1;
-                start_line = line + 1;
+            } else if (const auto* bundle = std::get_if<proto::Bundle> (&message.body)) {
+                for (const auto& command : bundle->commands) {
+                    if (const auto* node = std::get_if<proto::NodeNew> (&command)) {
+                        nodes[node->id] = node->def;
+                    } else if (const auto* freed = std::get_if<proto::NodeFree> (&command)) {
+                        for (const auto id : freed->ids) {
+                            nodes.erase (id);
+                        }
+                    }
+                }
             }
-            ++line;
-            continue;
+            result.messages.push_back (std::move (message));
         }
-        if (comment) {
-            continue;
-        }
-        if (quoted) {
-            if (escaped) {
-                escaped = false;
-            } else if (ch == '\\') {
-                escaped = true;
-            } else if (ch == '"') {
-                quoted = false;
-            }
-        } else if (ch == '"') {
-            quoted = true;
-        } else if (ch == '#') {
-            comment = true;
-        } else if ((ch == '{' || ch == '}') &&
-                   (position == 0 || token_space (text[position - 1])) &&
-                   (position + 1 == text.size() || token_space (text[position + 1]) ||
-                    text[position + 1] == '#')) {
-            if (ch == '{') {
-                ++braces;
-            } else if (braces != 0) {
-                --braces;
-            }
-        }
+        start_line += std::ranges::count (text.substr (0, length), '\n');
+        text.remove_prefix (length);
     }
     if (auto valid = validate_score (result); !valid) {
         return std::unexpected (valid.error());

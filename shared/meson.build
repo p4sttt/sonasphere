@@ -17,7 +17,7 @@ bitvm_proto_sources = files(
 
 # the protocol's unix seqpacket transport is available on linux.
 has_seqpacket_transport = host_machine.system() == 'linux'
-if has_seqpacket_transport
+if has_seqpacket_transport or host_machine.system() == 'darwin'
   bitvm_proto_sources += files('src/transport.cpp')
 endif
 

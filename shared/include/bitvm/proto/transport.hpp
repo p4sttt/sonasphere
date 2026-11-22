@@ -5,8 +5,8 @@
 ///
 /// Responsibility: where the socket lives and who may touch it (path and directory
 /// permissions), `listen` / `connect`, and sending or receiving exactly one message per
-/// packet over SOCK_SEQPACKET. There are no threads and no event loop here: the server and the
-/// client bring their own, the descriptors are plain `int` for epoll or poll.
+/// frame over the local unix transport. there are no threads and no event loop here: the server and
+/// the client bring their own, the descriptors are plain `int` for epoll or poll.
 
 #include <sys/types.h>
 
@@ -138,11 +138,40 @@ accept (const Fd& listener, bool non_blocking = true);
 [[nodiscard]] std::expected<void, TransportError>
 send_message (int fd, std::span<const std::byte> message);
 
+/// a nonblocking sender may retain the unsent tail of one event on stream transports.
+/// would_block means none of the new message was accepted. call flush on later ticks.
+class EventWriter {
+public:
+    std::expected<void, TransportError> send (int fd, std::span<const std::byte> message);
+    std::expected<void, TransportError> flush (int fd);
+
+private:
+#ifdef __APPLE__
+    std::vector<std::byte> pending_;
+    std::size_t            offset_ = 0;
+#endif
+};
+
+/// one reader per connection; preserves partial stream frames across would_block.
+class MessageReader {
+public:
+    std::expected<void, TransportError> receive (int fd, std::vector<std::byte>& buffer);
+#ifdef __APPLE__
+
+private:
+    std::vector<std::byte> partial_;
+    std::size_t            wanted_ = 4;
+#endif
+};
+
+#ifndef __APPLE__
 /// @brief receives one packet into `buffer`, which is resized to the packet.
 /// @return `too_large` when the packet was longer than `kMaxMessage` (it is consumed, the next
 ///         one is intact), `closed` on end of stream or an empty packet, `would_block` on a
 ///         non-blocking socket without data
 [[nodiscard]] std::expected<void, TransportError>
 recv_message (int fd, std::vector<std::byte>& buffer);
+
+#endif
 
 }  // namespace bitvm::proto

@@ -12,6 +12,8 @@
 namespace bitvm
 {
 
+struct LoadedSample;
+
 struct EngineConfig {
     std::uint32_t sample_rate       = 48000;
     std::uint16_t block_size        = 64;
@@ -40,6 +42,7 @@ struct Notification {
     };
     Kind             kind    = Kind::n_end;
     std::uint8_t     client  = 0;
+    std::uint64_t    session = 0;
     proto::NodeId    id      = 0;
     std::uint32_t    seq     = 0;
     std::uint16_t    index   = proto::kNoCommand;
@@ -56,8 +59,8 @@ struct SyncFence {
 };
 
 /// prepares on one control thread and renders on one audio thread; no shared caller locks.
-/// control methods may run concurrently with process(), except tree() and call() other
-/// than status. frame() and status() read the last completed callback's audio counters.
+/// start_live enables concurrent control calls, including tree and reset at a callback boundary.
+/// offline calls assume a quiescent renderer. live sync uses a fence on the control thread.
 class Engine {
 public:
     explicit Engine (EngineConfig config = {});
@@ -67,15 +70,25 @@ public:
 
     const EngineConfig& config () const noexcept;
     std::expected<proto::CallResult, EngineError>
-    call (std::uint8_t client, const proto::CallCommand& command);
-    std::expected<void, EngineError>
-    submit (std::uint8_t client, std::uint32_t seq, const proto::Bundle& bundle);
+                                     call (std::uint8_t client, const proto::CallCommand& command);
+    std::expected<void, EngineError> submit (
+        std::uint8_t         client,
+        std::uint32_t        seq,
+        const proto::Bundle& bundle,
+        std::uint64_t        session = 0
+    );
+    std::expected<proto::CallResult, EngineError>
+    install_sample (std::uint8_t client, LoadedSample sample);
+    // enable before starting the live callback. presentation times use the host monotonic clock.
+    void start_live (std::int64_t origin_ns);
+    void observe_presentation (std::int64_t presentation_ns, bool discontinuity) noexcept;
     /// captures and polls the audio part of sync without blocking either thread.
     /// the server separately tracks earlier asynchronous resource calls.
     SyncFence sync_fence (std::uint8_t client) const noexcept;
     bool      sync_ready (SyncFence fence);
     /// interleaved output; size must be frames * out_channels; arbitrary callback sizes work.
     void process (std::span<float> output, std::uint32_t frames) noexcept;
+    /// live control calls collect and drains notifications before admitting more work.
     /// drains deferred deletion; only the control thread destroys prepared bundles and nodes.
     void              collect ();
     bool              pop_notification (Notification& notification) noexcept;

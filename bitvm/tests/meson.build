@@ -5,6 +5,7 @@ bitvm_tests = [
   'device',
   'live_control',
   'offline',
+  'playback',
   'rt',
 ]
 
@@ -20,7 +21,7 @@ foreach name : bitvm_tests
     name,
     executable(
       name,
-      name + '.cpp',
+      [name + '.cpp'] + (name == 'playback' ? live_sources : []),
       dependencies: [bitvm_dep, gtest_dep],
       cpp_args: name == 'rt' and wrap_malloc ? ['-DBITVM_WRAP_MALLOC'] : [],
       link_args: name == 'rt' and wrap_malloc ? [
@@ -31,3 +32,21 @@ foreach name : bitvm_tests
     env: name == 'device' ? device_test_env : environment(),
   )
 endforeach
+
+test(
+  'server',
+  executable(
+    'server', 'server.cpp',
+    dependencies: [bitvm_proto_dep, threads_dep, gtest_dep],
+    cpp_args: [
+      '-DTEST_SAMPLE_LOADING=' + (sndfile_dep.found() ? '1' : '0'),
+      '-DDAEMON_PATH="' + daemon.full_path() + '"',
+      '-DCTL_PATH="' + ctl.full_path() + '"',
+      '-DGRAPH_PATH="' + meson.project_source_root() / 'examples/offline/ping.bvg' + '"',
+    ],
+  ),
+  depends: [daemon, ctl],
+  suite: 'bitvm',
+  env: device_test_env,
+  timeout: 90,
+)

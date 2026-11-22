@@ -12,7 +12,7 @@ public:
     std::uint64_t frame_at (std::int64_t time_ns) const noexcept;
     std::int64_t  ns_at (std::uint64_t frame) const noexcept;
     /// smooth a backend observation by 1/16 of its phase error (offline never calls this).
-    void observe (std::uint64_t frame, std::int64_t time_ns) noexcept;
+    void observe (std::uint64_t frame, std::int64_t time_ns, bool discontinuity = false) noexcept;
 
 private:
     std::uint32_t sample_rate_;

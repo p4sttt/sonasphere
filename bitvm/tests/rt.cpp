@@ -242,3 +242,44 @@ TEST (Realtime, ProducerAndRendererExchangeAndReclaimConcurrently) {
     EXPECT_EQ (engine.status().groups, 1U);
     EXPECT_EQ (engine.status().rt_queue_used, 0U);
 }
+
+TEST (Realtime, LiveTreeResetAndClockCorrectionReusePreparedStorage) {
+    bitvm::Engine engine;
+    engine.start_live (1000000000);
+    std::atomic<bool>     done    = false;
+    std::atomic<unsigned> changes = 0;
+    std::jthread          renderer ([&] {
+        std::array<float, 128> block{};
+        std::int64_t           now = 1000000000;
+        while (!done.load()) {
+            g_audio = true;
+            engine.observe_presentation (now, false);
+            engine.process (block, 64);
+            g_audio = false;
+            now += 1333333;
+            std::this_thread::yield();
+        }
+        changes.store (g_allocations + g_deletions);
+    });
+    struct Finish {
+        std::atomic<bool>& done;
+        ~Finish () {
+            done = true;
+        }
+    } finish{ done };
+    namespace p = bitvm::proto;
+    ASSERT_TRUE (engine.submit (1, 1, { 0, { p::GroupNew{ 0x01000001 } } }));
+    const auto fence = engine.sync_fence (1);
+    while (!engine.sync_ready (fence)) {
+        engine.collect();
+        std::this_thread::yield();
+    }
+    ASSERT_EQ (engine.tree()->entries.size(), 2U);
+    ASSERT_TRUE (engine.call (1, p::BusAlloc{ p::BusKind::control, 10 }));
+    ASSERT_TRUE (engine.call (1, p::BusFree{ p::BusKind::control, 0 }));
+    ASSERT_TRUE (engine.call (1, p::ClientReset{}));
+    ASSERT_EQ (engine.tree()->entries.size(), 1U);
+    done = true;
+    renderer.join();
+    EXPECT_EQ (changes.load(), 0U);
+}
