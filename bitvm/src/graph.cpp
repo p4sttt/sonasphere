@@ -16,15 +16,6 @@ namespace bitvm
 namespace
 {
 
-float
-finite_sample (double value) noexcept {
-    constexpr double kLimit = std::numeric_limits<float>::max();
-    if (std::isnan (value)) {
-        return 0.0F;
-    }
-    return static_cast<float> (std::clamp (value, -kLimit, kLimit));
-}
-
 double
 duration_frames (float seconds, std::uint32_t sample_rate) noexcept {
     return std::round (std::max (0.0, static_cast<double> (seconds)) * sample_rate);
@@ -72,7 +63,7 @@ CompiledGraph::compile (const proto::GraphDef& graph) {
     if (auto result = proto::validate (graph); !result) {
         return std::unexpected (result.error());
     }
-    static constexpr std::array<std::pair<std::string_view, Kind>, 9> kKinds = {
+    static constexpr std::array<std::pair<std::string_view, Kind>, 20> kKinds = {
         std::pair{ "add", Kind::add },
         std::pair{ "sub", Kind::sub },
         std::pair{ "mul", Kind::mul },
@@ -81,6 +72,17 @@ CompiledGraph::compile (const proto::GraphDef& graph) {
         std::pair{ "env_perc", Kind::env_perc },
         std::pair{ "env_asr", Kind::env_asr },
         std::pair{ "out", Kind::out },
+        std::pair{ "saw_osc", Kind::saw_osc },
+        std::pair{ "tri_osc", Kind::tri_osc },
+        std::pair{ "pulse_osc", Kind::pulse_osc },
+        std::pair{ "white_noise", Kind::white_noise },
+        std::pair{ "env_adsr", Kind::env_adsr },
+        std::pair{ "lpf", Kind::lpf },
+        std::pair{ "hpf", Kind::hpf },
+        std::pair{ "delay", Kind::delay },
+        std::pair{ "reverb", Kind::reverb },
+        std::pair{ "pan2", Kind::pan2 },
+        std::pair{ "play_buf", Kind::play_buf },
         std::pair{ "in", Kind::in }
     };
     const auto resolve = [] (std::string_view name) -> std::optional<Kind> {
@@ -123,6 +125,8 @@ CompiledGraph::compile (const proto::GraphDef& graph) {
             result->inputs_.push_back ({ input.src, read, source_index, audio_source });
         }
         result->output_count_ += unit.n_out;
+        result->delays_ += compiled.kind == Kind::delay;
+        result->reverbs_ += compiled.kind == Kind::reverb;
         result->units_.push_back (compiled);
     }
     return std::shared_ptr<const CompiledGraph> (std::move (result));
@@ -133,11 +137,19 @@ CompiledGraph::graph () const noexcept {
     return graph_;
 }
 
+std::uint64_t
+CompiledGraph::effect_bytes (std::uint32_t sample_rate) const noexcept {
+    return sizeof (float) *
+           (static_cast<std::uint64_t> (delays_) * sample_rate +
+            static_cast<std::uint64_t> (reverbs_) * ReverbLayout (sample_rate).samples());
+}
+
 GraphInstance::GraphInstance (
     std::shared_ptr<const CompiledGraph> graph,
     std::uint32_t                        sample_rate,
     std::uint16_t                        block_size,
-    std::span<const proto::Pair>         params
+    std::span<const proto::Pair>         params,
+    std::span<const SampleView>          buffers
 ) :
     graph_ (std::move (graph)),
     sample_rate_ (std::max (sample_rate, 1U)),
@@ -147,7 +159,11 @@ GraphInstance::GraphInstance (
     inputs_ (graph_->inputs_.size()),
     outputs_ (graph_->output_count_),
     first_outputs_ (outputs_.size()),
-    states_ (graph_->units_.size()) {
+    states_ (graph_->units_.size()),
+    buffers_ (buffers),
+    reverb_ (sample_rate_),
+    effect_memory_ (graph_->effect_bytes (sample_rate_) / sizeof (float)) {
+    std::size_t effect_offset = 0;
     for (std::size_t index = 0; index < params_.size(); ++index) {
         params_[index].value = graph_->graph_.params[index].default_value;
     }
@@ -176,6 +192,12 @@ GraphInstance::GraphInstance (
                     break;
                 }
             }
+        }
+        states_[index].effect_offset = effect_offset;
+        if (unit.kind == CompiledGraph::Kind::delay) {
+            effect_offset += sample_rate_;
+        } else if (unit.kind == CompiledGraph::Kind::reverb) {
+            effect_offset += reverb_.samples();
         }
         if (unit.rate == proto::Rate::ir) {
             evaluate (index, nullptr, 0);
@@ -239,6 +261,61 @@ GraphInstance::prepare_inputs (std::size_t index) noexcept {
 }
 
 void
+GraphInstance::play_buffer (State& state, const float* args, std::span<float> channels) noexcept {
+    std::ranges::fill (channels, 0.F);
+    if (state.stage == Stage::finished) {
+        return;
+    }
+    const auto id     = bus_index (args[0], 0, static_cast<std::uint32_t> (buffers_.size()));
+    const auto finish = [&] {
+        state.stage = Stage::finished;
+        state.done  = args[4] == 1.F;
+    };
+    if (!id || buffers_[*id].frames == 0) {
+        finish();
+        return;
+    }
+    const auto& sample = buffers_[*id];
+    if (!state.initialized) {
+        state.generation = sample.generation;
+        state.phase      = static_cast<double> (args[2]);
+    } else if (sample.generation != state.generation) {
+        finish();
+        return;
+    }
+    const bool loop = args[3] > 0;
+    if (state.phase < 0 || state.phase >= sample.frames) {
+        if (!loop) {
+            finish();
+            return;
+        }
+        state.phase = std::fmod (state.phase, sample.frames);
+        if (state.phase < 0) {
+            state.phase += sample.frames;
+        }
+        // adding a tiny negative remainder to the length can round up to the endpoint.
+        if (state.phase >= sample.frames) {
+            state.phase = 0;
+        }
+    }
+    const auto frame  = static_cast<std::uint32_t> (state.phase);
+    const auto next   = frame == sample.frames - 1 ? (loop ? 0U : frame) : frame + 1;
+    const auto count  = std::min<std::size_t> (channels.size(), sample.channels);
+    const auto source = [&] (std::size_t f, std::size_t ch) {
+        return static_cast<double> (sample.samples[f * sample.channels + ch]);
+    };
+    for (std::size_t ch = 0; ch < count; ++ch) {
+        channels[ch] =
+            finite_sample (std::lerp (source (frame, ch), source (next, ch), state.phase - frame));
+    }
+    const double speed = std::clamp (static_cast<double> (args[1]), -64.0, 64.0);
+    state.phase += speed * sample.sample_rate / sample_rate_;
+    if (!loop && (state.phase < 0 || state.phase >= sample.frames)) {
+        finish();
+    }
+}
+
+void
 GraphInstance::evaluate (std::size_t index, Buses* buses, std::uint16_t offset) noexcept {
     const auto&  unit  = graph_->units_[index];
     auto&        state = states_[index];
@@ -269,6 +346,9 @@ GraphInstance::evaluate (std::size_t index, Buses* buses, std::uint16_t offset) 
                     finite_sample (static_cast<double> (args[0]) / static_cast<double> (args[1]));
             break;
         }
+        case Kind::saw_osc:
+        case Kind::tri_osc:
+        case Kind::pulse_osc:
         case Kind::sin_osc: {
             if (!state.initialized) {
                 state.phase = args[1];
@@ -276,9 +356,18 @@ GraphInstance::evaluate (std::size_t index, Buses* buses, std::uint16_t offset) 
                 state.phase += std::fmod (state.frequency / sample_rate_ * delta, 1.0);
             }
             state.phase -= std::floor (state.phase);
-            outputs_[unit.output_offset] =
-                finite_sample (std::sin (2 * std::numbers::pi * state.phase));
-            state.frequency = args[0];
+            double wave;
+            if (unit.kind == Kind::saw_osc) {
+                wave = 2 * state.phase - 1;
+            } else if (unit.kind == Kind::tri_osc) {
+                wave = 1 - 4 * std::abs (state.phase - 0.5);
+            } else if (unit.kind == Kind::pulse_osc) {
+                wave = state.phase < std::clamp (static_cast<double> (args[2]), 0.0, 1.0) ? 1 : -1;
+            } else {
+                wave = std::sin (2 * std::numbers::pi * state.phase);
+            }
+            outputs_[unit.output_offset] = finite_sample (wave);
+            state.frequency              = args[0];
             break;
         }
         case Kind::env_perc: {
@@ -297,47 +386,104 @@ GraphInstance::evaluate (std::size_t index, Buses* buses, std::uint16_t offset) 
             outputs_[unit.output_offset] = finite_sample (value);
             break;
         }
+        case Kind::env_adsr:
         case Kind::env_asr: {
+            const bool   adsr    = unit.kind == Kind::env_adsr;
             const double attack  = duration_frames (args[1], sample_rate_);
-            const double release = duration_frames (args[3], sample_rate_);
+            const double decay   = adsr ? duration_frames (args[2], sample_rate_) : 0;
+            const double peak    = adsr ? 1.F : args[2];
+            const double sustain = adsr ? std::clamp (args[3], 0.F, 1.F) : args[2];
+            const double release = duration_frames (args[adsr ? 4 : 3], sample_rate_);
             const bool   gate    = args[0] > 0;
+            const auto   advance = [&] {
+                const auto t = state.segment_elapsed;
+                if (state.stage == Stage::attack) {
+                    if (t < attack) {
+                        state.value = std::lerp (state.segment_start, peak, t / attack);
+                    } else if (t < attack + decay) {
+                        state.value = std::lerp (peak, sustain, (t - attack) / decay);
+                    } else {
+                        state.value = sustain;
+                        state.stage = Stage::sustain;
+                    }
+                } else if (state.stage == Stage::release) {
+                    if (t < release) {
+                        state.value = state.segment_start * (1 - t / release);
+                    } else {
+                        state.value = 0;
+                        state.stage = Stage::finished;
+                    }
+                }
+            };
             if (!state.initialized) {
                 state.gate  = gate;
                 state.stage = gate ? Stage::attack : Stage::finished;
             }
             state.segment_elapsed += delta;
-            if (state.stage == Stage::attack) {
-                if (attack == 0 || state.segment_elapsed >= attack) {
-                    state.value = args[2];
-                    state.stage = Stage::sustain;
-                } else {
-                    state.value = state.segment_start +
-                                  (static_cast<double> (args[2]) - state.segment_start) *
-                                      state.segment_elapsed / attack;
-                }
-            } else if (state.stage == Stage::release) {
-                if (release == 0 || state.segment_elapsed >= release) {
-                    state.value = 0;
-                    state.stage = Stage::finished;
-                } else {
-                    state.value = state.segment_start * (1 - state.segment_elapsed / release);
-                }
-            }
+            advance();
             if (gate != state.gate) {
                 state.gate            = gate;
                 state.stage           = gate ? Stage::attack : Stage::release;
                 state.segment_start   = state.value;
                 state.segment_elapsed = 0;
-                if (gate && attack == 0) {
-                    state.value = args[2];
-                    state.stage = Stage::sustain;
-                } else if (!gate && release == 0) {
-                    state.value = 0;
-                    state.stage = Stage::finished;
-                }
+                advance();
             }
-            state.done                   = state.stage == Stage::finished && args[4] == 1.0F;
+            state.done = state.stage == Stage::finished && args[adsr ? 5 : 4] == 1.F;
             outputs_[unit.output_offset] = finite_sample (state.value);
+            break;
+        }
+        case Kind::white_noise: {
+            if (!state.initialized) {
+                state.random = static_cast<std::uint32_t> (std::clamp (args[0], 1.F, 16777215.F));
+            }
+            auto& x = state.random;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            outputs_[unit.output_offset] = static_cast<float> (x >> 8) / 8388608.F - 1.F;
+            break;
+        }
+        case Kind::lpf:
+        case Kind::hpf: {
+            const double cutoff =
+                std::clamp (static_cast<double> (args[1]), 0.0, 0.5 * sample_rate_);
+            if (!state.initialized || state.frequency != cutoff) {
+                state.frequency   = cutoff;
+                state.coefficient = -std::expm1 (-2 * std::numbers::pi * cutoff / sample_rate_);
+            }
+            const double input = args[0];
+            state.value += state.coefficient * (input - state.value);
+            outputs_[unit.output_offset] =
+                finite_sample (unit.kind == Kind::lpf ? state.value : input - state.value);
+            break;
+        }
+        case Kind::delay: {
+            auto line = std::span (effect_memory_).subspan (state.effect_offset, sample_rate_);
+            outputs_[unit.output_offset] =
+                delay_sample (line, active_frames_, args[0], args[1], args[2]);
+            break;
+        }
+        case Kind::reverb: {
+            auto lines = std::span (effect_memory_).subspan (state.effect_offset);
+            outputs_[unit.output_offset] =
+                reverb_.process (lines, active_frames_, args[0], args[1], args[2]);
+            break;
+        }
+        case Kind::pan2: {
+            const double position = std::clamp (args[1], -1.F, 1.F);
+            const double angle    = (position + 1) * std::numbers::pi / 4;
+            const double signal   = args[0];
+            outputs_[unit.output_offset] =
+                position == 1 ? 0.F : finite_sample (signal * std::cos (angle));
+            outputs_[unit.output_offset + 1] = finite_sample (signal * std::sin (angle));
+            break;
+        }
+        case Kind::play_buf: {
+            play_buffer (
+                state,
+                args,
+                std::span (outputs_).subspan (unit.output_offset, unit.output_count)
+            );
             break;
         }
         case Kind::out: {

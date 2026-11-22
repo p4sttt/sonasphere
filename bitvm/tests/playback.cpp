@@ -72,7 +72,15 @@ TEST (Playback, ReportsDeviceLossAndDeliversXrunsToSubscribers) {
     auto                   send = [&] (const p::Message& m) {
         return p::send_message (fd->get(), p::encode (m).value());
     };
-    ASSERT_TRUE (send ({ 1, p::Hello{ 0, 1, p::catalog_hash(), 0, p::kEventXrun, "test" } }));
+    ASSERT_TRUE (send (
+        { 1,
+          p::Hello{ p::kVersionMajor,
+                    p::kVersionMinor,
+                    p::catalog_hash(),
+                    0,
+                    p::kEventXrun,
+                    "test" } }
+    ));
     ASSERT_TRUE (reader.receive (fd->get(), bytes));
     EXPECT_TRUE (std::holds_alternative<p::Welcome> (p::decode (bytes)->body));
     device.xruns = 3;

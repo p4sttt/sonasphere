@@ -1,0 +1,3 @@
+call buf.load path=pluck.wav
+call def.load graph=@sample.bvg
+@now node.new id=0x01000001 def=1 add=tail target=0 $buf=0

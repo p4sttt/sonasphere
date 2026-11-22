@@ -130,6 +130,55 @@ constexpr InputSpec kInInputs[] = {
     },
 };
 
+constexpr InputSpec kPulseInputs[] = {
+    { "freq", false, 440.0F, InputRead::unit },
+    { "phase", false, 0.0F, InputRead::ir },
+    { "width", false, 0.5F, InputRead::unit },
+};
+
+constexpr InputSpec kNoiseInputs[] = {
+    { "seed", false, 1.0F, InputRead::ir },
+};
+
+constexpr InputSpec kAdsrInputs[] = {
+    { "gate", false, 1.0F, InputRead::kr },
+    { "attack", false, 0.01F, InputRead::ir },
+    { "decay", false, 0.1F, InputRead::ir },
+    { "sustain", false, 0.7F, InputRead::ir },
+    { "release", false, 0.3F, InputRead::ir },
+    { "done", false, 0.0F, InputRead::ir },
+};
+
+constexpr InputSpec kFilterInputs[] = {
+    { "signal", true, 0.0F, InputRead::unit },
+    { "cutoff", false, 1000.0F, InputRead::unit },
+};
+
+constexpr InputSpec kDelayInputs[] = {
+    { "signal", true, 0.0F, InputRead::unit },
+    { "seconds", false, 0.25F, InputRead::unit },
+    { "feedback", false, 0.0F, InputRead::unit },
+};
+
+constexpr InputSpec kReverbInputs[] = {
+    { "signal", true, 0.0F, InputRead::unit },
+    { "feedback", false, 0.75F, InputRead::unit },
+    { "mix", false, 0.25F, InputRead::unit },
+};
+
+constexpr InputSpec kPanInputs[] = {
+    { "signal", true, 0.0F, InputRead::unit },
+    { "position", false, 0.0F, InputRead::unit },
+};
+
+constexpr InputSpec kPlayInputs[] = {
+    { "buf", true, 0.0F, InputRead::ir },
+    { "speed", false, 1.0F, InputRead::unit },
+    { "start", false, 0.0F, InputRead::ir },
+    { "loop", false, 0.0F, InputRead::ir },
+    { "done", false, 0.0F, InputRead::ir },
+};
+
 constexpr std::array kUnits = {
     UnitSpec{
         /* name: */        "add",
@@ -226,6 +275,28 @@ constexpr std::array kUnits = {
         /* done: */        false,
         /* description: */ "reads consecutive buses starting at bus",
     },
+    UnitSpec{ "saw_osc", kKr | kAr, kSinOscInputs, std::nullopt, 1, 1, false,
+              "rising saw oscillator, phase in turns" },
+    UnitSpec{ "tri_osc", kKr | kAr, kSinOscInputs, std::nullopt, 1, 1, false,
+              "triangle oscillator, phase in turns" },
+    UnitSpec{ "pulse_osc", kKr | kAr, kPulseInputs, std::nullopt, 1, 1, false,
+              "bipolar pulse oscillator with variable width" },
+    UnitSpec{ "white_noise", kKr | kAr, kNoiseInputs, std::nullopt, 1, 1, false,
+              "seeded xorshift32 white noise" },
+    UnitSpec{ "env_adsr", kAr, kAdsrInputs, std::nullopt, 1, 1, true,
+              "linear gated attack, decay, sustain and release" },
+    UnitSpec{ "lpf", kAr, kFilterInputs, std::nullopt, 1, 1, false,
+              "one-pole low-pass filter, cutoff in hertz" },
+    UnitSpec{ "hpf", kAr, kFilterInputs, std::nullopt, 1, 1, false,
+              "complementary one-pole high-pass filter, cutoff in hertz" },
+    UnitSpec{ "delay", kAr, kDelayInputs, std::nullopt, 1, 1, false,
+              "wet feedback delay, one sample to one second" },
+    UnitSpec{ "reverb", kAr, kReverbInputs, std::nullopt, 1, 1, false,
+              "mono schroeder reverberator with dry/wet mix" },
+    UnitSpec{ "pan2", kAr, kPanInputs, std::nullopt, 2, 2, false,
+              "equal-power stereo pan from -1 to 1" },
+    UnitSpec{ "play_buf", kAr, kPlayInputs, std::nullopt, 1, 16, true,
+              "linearly interpolated sample playback at source rate" },
 };
 
 // clang-format on

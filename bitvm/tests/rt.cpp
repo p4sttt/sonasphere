@@ -167,8 +167,10 @@ operator delete[] (void* memory, std::align_val_t, const std::nothrow_t&) noexce
 
 TEST (Realtime, CallbackDoesNotAllocateOrDeleteDuringCreationDoneAndRollback) {
     bitvm::Engine engine;
-    const auto    graph = bitvm::proto::assemble_graph (
-        "graph ping\n%osc = sin_osc.ar 440\n"
+    ASSERT_TRUE (engine.call (1, bitvm::proto::BufAlloc{ 8, 2 }));
+    const auto graph = bitvm::proto::assemble_graph (
+        "graph ping\n%osc = sin_osc.ar 440\n%p:2 = play_buf.ar 0 1 0 1\n"
+        "%d = delay.ar %p 0.001\n%r = reverb.ar %d\n%l = lpf.ar %r\n%pan = pan2.ar %l\n"
         "%env = env_perc.ar 0 0.001 1 -4 1\n%s = mul.ar %osc %env\nout.ar 0 %s\n"
     );
     ASSERT_TRUE (graph);
@@ -277,6 +279,21 @@ TEST (Realtime, LiveTreeResetAndClockCorrectionReusePreparedStorage) {
     ASSERT_EQ (engine.tree()->entries.size(), 2U);
     ASSERT_TRUE (engine.call (1, p::BusAlloc{ p::BusKind::control, 10 }));
     ASSERT_TRUE (engine.call (1, p::BusFree{ p::BusKind::control, 0 }));
+    const auto player =
+        p::assemble_graph ("graph player\n%p = play_buf.ar 0 1 0 1 1\nout.ar 0 %p").value();
+    const auto loaded = engine.call (1, p::DefLoad{ p::encode_graph (player).value() });
+    ASSERT_TRUE (loaded);
+    const auto def = std::get<p::DefLoaded> (*loaded).def;
+    for (unsigned i = 0; i < 20; ++i) {
+        ASSERT_TRUE (engine.call (1, p::BufAlloc{ 16, 2 }));
+        ASSERT_TRUE (engine.submit (1, i + 2, { 0, { p::NodeNew{ 0x01000002 + i, def } } }));
+        const auto started = engine.sync_fence (1);
+        while (!engine.sync_ready (started)) {
+            engine.collect();
+            std::this_thread::yield();
+        }
+        ASSERT_TRUE (engine.call (1, p::BufFree{ 0 }));
+    }
     ASSERT_TRUE (engine.call (1, p::ClientReset{}));
     ASSERT_EQ (engine.tree()->entries.size(), 1U);
     done = true;

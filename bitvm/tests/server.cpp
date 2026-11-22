@@ -318,10 +318,15 @@ TEST_F (LiveServer, DisconnectWithCleanupFreesOwnedResources) {
 TEST_F (LiveServer, RejectVersionAndKeepConnectionAfterInvalidCallsAndBundles) {
     ASSERT_NO_FATAL_FAILURE (start());
     auto wrong = connect();
-    wrong.send ({ 17, Hello{ 0, 1, 0, 0, 0, "test" } });
+    wrong.send ({ 17, Hello{ kVersionMajor, 1, catalog_hash(), 0, 0, "test" } });
     auto rejected = wrong.read();
     EXPECT_EQ (rejected.seq, 17U);
     EXPECT_EQ (std::get<Reject> (rejected.body).code, ErrorCode::version);
+    auto wrong_catalog = connect();
+    wrong_catalog.send (
+        { 18, Hello{ kVersionMajor, kVersionMinor, catalog_hash() ^ 1U, 0, 0, "test" } }
+    );
+    EXPECT_EQ (std::get<Reject> (wrong_catalog.read().body).code, ErrorCode::version);
     auto client = connect();
     client.hello();
     auto data = encode (Message{ 19, Call{ Status{} } }).value();
@@ -359,6 +364,68 @@ TEST_F (LiveServer, AsyncLoadReplyPrecedesSyncAndMissingFileIsRecoverable) {
     EXPECT_EQ (a.read().seq, 11U);
     EXPECT_EQ (std::get<StatusInfo> (a.call (Status{})).buffers, 0U);
 }
+TEST_F (LiveServer, SampleScoreMatchesOfflineWavAndSourcePcmInBothChannels) {
+    if (!TEST_SAMPLE_LOADING) {
+        GTEST_SKIP() << "sample loading disabled";
+    }
+    ASSERT_NO_FATAL_FAILURE (start());
+    const fs::path score = fs::path (GRAPH_PATH).parent_path() / "sample.bvs";
+    ASSERT_EQ (ctl ({ "--client", "1", "run", score.string() }), 0);
+    auto client = connect();
+    client.hello();
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (std::get<StatusInfo> (client.call (Status{})).nodes) {
+        ASSERT_LT (std::chrono::steady_clock::now(), deadline);
+        std::this_thread::sleep_for (5ms);
+    }
+    stop();
+    const auto offline = dir_ / "offline.wav";
+    ASSERT_EQ (
+        wait_exit (
+            spawn_process ({ RENDER_PATH, "--duration", "0.2", score.string(), offline.string() })
+        ),
+        0
+    );
+    std::ifstream source (score.parent_path() / "pluck.wav", std::ios::binary);
+    std::ifstream ref (offline, std::ios::binary);
+    std::ifstream live (dir_ / "out.wav", std::ios::binary);
+    source.seekg (44);
+    ref.seekg (44);
+    live.seekg (44);
+    using Frame = std::array<float, 2>;
+    const Frame silence{};
+    Frame       heard{};
+    do {
+        ASSERT_TRUE (live.read (reinterpret_cast<char*> (heard.data()), sizeof (heard)));
+    } while (heard == silence);
+    std::array<std::int16_t, 2> current, next;
+    ASSERT_TRUE (source.read (reinterpret_cast<char*> (current.data()), sizeof (current)));
+    for (unsigned i = 0; i < 4800; ++i) {
+        if (i + 1 < 4800) {
+            ASSERT_TRUE (source.read (reinterpret_cast<char*> (next.data()), sizeof (next)));
+        } else {
+            next = current;
+        }
+        for (unsigned half = 0; half < 2; ++half) {
+            if (i || half) {
+                ASSERT_TRUE (live.read (reinterpret_cast<char*> (heard.data()), sizeof (heard)));
+            }
+            Frame rendered;
+            ASSERT_TRUE (ref.read (reinterpret_cast<char*> (rendered.data()), sizeof (rendered)));
+            ASSERT_EQ (heard, rendered);
+            for (unsigned ch = 0; ch < 2; ++ch) {
+                const float pcm = half ? (current[ch] + next[ch]) / 65536.F : current[ch] / 32768.F;
+                ASSERT_EQ (heard[ch], pcm) << i << " channel " << ch;
+            }
+        }
+        current = next;
+    }
+    EXPECT_EQ (ref.peek(), std::char_traits<char>::eof());
+    while (live.read (reinterpret_cast<char*> (heard.data()), sizeof (heard))) {
+        ASSERT_EQ (heard, silence);
+    }
+}
+
 TEST_F (LiveServer, ScriptLoadsSampleRelativeToItsDirectory) {
     ASSERT_NO_FATAL_FAILURE (start());
     auto script = dir_ / "script.bvs";
@@ -396,7 +463,11 @@ TEST_F (LiveServer, SilentHandshakeExpiresAndWrongDirectionClosesOnlyThatPeer) {
 TEST_F (LiveServer, PartialStreamFramesDoNotBlockOtherClients) {
     ASSERT_NO_FATAL_FAILURE (start());
     auto partial = connect(), other = connect();
-    auto data = encode (Message{ 13, Hello{ 0, 1, catalog_hash(), 3, 0, "partial" } }).value();
+    auto data =
+        encode (
+            Message{ 13, Hello{ kVersionMajor, kVersionMinor, catalog_hash(), 3, 0, "partial" } }
+        )
+            .value();
     ASSERT_EQ (::send (partial.fd_.get(), data.data(), 1, 0), 1);
     other.hello();
     other.call (Status{});

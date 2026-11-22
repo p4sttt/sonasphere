@@ -11,4 +11,4 @@ call sync
 @3 node.set id=1 $0=1 $1=2
 call buf.load path="a b.wav"
 call tree root=1
-hello major=0 minor=1 catalog_hash=0x1 requested_client=0 events=none name=x
+hello major=0 minor=2 catalog_hash=0x1 requested_client=0 events=none name=x

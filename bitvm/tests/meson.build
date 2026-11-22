@@ -41,11 +41,12 @@ test(
     cpp_args: [
       '-DTEST_SAMPLE_LOADING=' + (sndfile_dep.found() ? '1' : '0'),
       '-DDAEMON_PATH="' + daemon.full_path() + '"',
+      '-DRENDER_PATH="' + renderer.full_path() + '"',
       '-DCTL_PATH="' + ctl.full_path() + '"',
       '-DGRAPH_PATH="' + meson.project_source_root() / 'examples/offline/ping.bvg' + '"',
     ],
   ),
-  depends: [daemon, ctl],
+  depends: [daemon, ctl, renderer],
   suite: 'bitvm',
   env: device_test_env,
   timeout: 90,

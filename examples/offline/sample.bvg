@@ -1,0 +1,4 @@
+graph sample
+param buf 0
+%voice:2 = play_buf.ar $buf 1 0 0 1
+out.ar 0 %voice %voice.1

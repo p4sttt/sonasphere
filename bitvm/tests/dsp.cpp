@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,9 +73,11 @@ TEST (CompiledGraph, RejectsInvalidTopologyAndUnknownUnits) {
 }
 
 TEST (GraphInstance, ImplementsEveryCatalogEntry) {
-    constexpr std::array<std::string_view, 9> definitions = {
-        "add.ar 3 2",  "sub.ar 3 2", "mul.ar 3 2", "div.ar 3 2", "sin_osc.ar",
-        "env_perc.ar", "env_asr.ar", "out.ar 0 1", "in.ar 0"
+    constexpr std::array<std::string_view, 20> definitions = {
+        "add.ar 3 2",  "sub.ar 3 2",   "mul.ar 3 2",     "div.ar 3 2",  "sin_osc.ar",
+        "env_perc.ar", "env_asr.ar",   "out.ar 0 1",     "in.ar 0",     "saw_osc.ar",
+        "tri_osc.ar",  "pulse_osc.ar", "white_noise.ar", "env_adsr.ar", "lpf.ar 1",
+        "hpf.ar 1",    "delay.ar 1",   "reverb.ar 1",    "pan2.ar 1",   "play_buf.ar 0"
     };
     ASSERT_EQ (proto::catalog().size(), definitions.size());
     for (const auto definition : definitions) {
@@ -496,6 +499,163 @@ TEST (GraphInstance, ExtremeFiniteInputsCannotProduceNonFiniteOutput) {
         EXPECT_FALSE (instance.process (buses, offset));
         for (std::uint32_t bus = 0; bus < 5; ++bus) {
             EXPECT_TRUE (std::isfinite (buses.read_audio (bus, offset)));
+        }
+    }
+}
+
+TEST (GraphInstance, OscillatorShapesAndSeededNoiseAreReproducible) {
+    auto graph = compile_text (
+        "graph waves\n%s = saw_osc.ar 1\n%t = tri_osc.ar 1\n"
+        "%p = pulse_osc.ar 1 0 0.25\n%n = white_noise.ar 1\n"
+        "%k = white_noise.kr 1\nout.ar 0 %s %t %p %n %k"
+    );
+    ASSERT_TRUE (graph);
+    GraphInstance                          voice (graph, 4, 4);
+    Buses                                  buses (5, 0, 4);
+    constexpr std::array                   tri{ -1.F, 0.F, 1.F, 0.F };
+    constexpr std::array<std::uint32_t, 4> sequence{ 270369, 67634689, 2647435461U, 307599695 };
+    for (unsigned i = 0; i < 4; ++i) {
+        EXPECT_FALSE (voice.process (buses, i));
+        EXPECT_EQ (buses.read_audio (0, i), i * 0.5F - 1.F);
+        EXPECT_EQ (buses.read_audio (1, i), tri[i]);
+        EXPECT_EQ (buses.read_audio (2, i), i == 0 ? 1.F : -1.F);
+        EXPECT_EQ (buses.read_audio (3, i), (sequence[i] >> 8) / 8388608.F - 1.F);
+        EXPECT_EQ (buses.read_audio (4, i), buses.read_audio (3, 0));
+    }
+}
+
+TEST (GraphInstance, AdsrReleasesFromCurrentLevelAndFinishes) {
+    auto graph = compile_text (
+        "graph env\nparam gate 1\n"
+        "%e = env_adsr.ar $gate 0.002 0.002 0.5 0.002 1\nout.ar 0 %e"
+    );
+    ASSERT_TRUE (graph);
+    GraphInstance        voice (graph, 1000, 1);
+    Buses                buses (1, 0, 1);
+    constexpr std::array expected{ 0.F, 0.5F, 1.F, 0.75F, 0.5F, 0.5F, 0.25F, 0.F };
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        if (i == 5)
+            voice.set_param (0, 0, 0);
+        buses.clear_audio();
+        EXPECT_EQ (voice.process (buses, 0), i == 7);
+        EXPECT_FLOAT_EQ (buses.read_audio (0, 0), expected[i]);
+    }
+}
+
+TEST (GraphInstance, FiltersReconstructInputAndPanPreservesPower) {
+    auto graph = compile_text (
+        "graph filters\nparam pos -1\n%l = lpf.ar 1 100\n"
+        "%h = hpf.ar 1 100\n%p = pan2.ar 1 $pos\nout.ar 0 %l %h %p %p.1"
+    );
+    ASSERT_TRUE (graph);
+    for (unsigned rate : { 1000U, 2000U }) {
+        GraphInstance voice (graph, rate, 1);
+        Buses         buses (4, 0, 1);
+        for (unsigned i = 0; i < 3; ++i) {
+            voice.set_param (0, static_cast<float> (i) - 1.F, 0);
+            buses.clear_audio();
+            EXPECT_FALSE (voice.process (buses, 0));
+            const double low = buses.read_audio (0, 0), high = buses.read_audio (1, 0);
+            EXPECT_NEAR (low, 1 - std::exp (-2 * std::numbers::pi * 100 * (i + 1) / rate), 1e-6);
+            EXPECT_NEAR (low + high, 1, 1e-6);
+            const double l = buses.read_audio (2, 0), r = buses.read_audio (3, 0);
+            EXPECT_NEAR (l * l + r * r, 1, 1e-6);
+            if (i != 1)
+                EXPECT_EQ (i == 0 ? r : l, 0);
+            else
+                EXPECT_EQ (l, r);
+        }
+    }
+}
+
+TEST (GraphInstance, ImpulseProducesTimedEchoesAndDecayingReverbTail) {
+    auto graph = compile_text (
+        "graph echoes\nparam impulse 1\n%d = delay.ar $impulse 0.01 0.5\n"
+        "%r = reverb.ar $impulse 0.5 1\nout.ar 0 %d %r"
+    );
+    ASSERT_TRUE (graph);
+    for (unsigned rate : { 1000U, 2000U }) {
+        GraphInstance voice (graph, rate, 1);
+        Buses         buses (2, 0, 1);
+        const auto    first_reflection = std::lround (rate * 0.0297);
+        double        early = 0, late = 0;
+        for (unsigned i = 0; i < rate; ++i) {
+            if (i == 1)
+                voice.set_param (0, 0, 0);
+            buses.clear_audio();
+            EXPECT_FALSE (voice.process (buses, 0));
+            if (i <= rate / 50) {
+                EXPECT_EQ (
+                    buses.read_audio (0, 0),
+                    i == rate / 100 ? 1.F :
+                    i == rate / 50  ? 0.5F :
+                                      0.F
+                );
+            }
+            const double wet = buses.read_audio (1, 0);
+            if (i < first_reflection)
+                EXPECT_EQ (wet, 0);
+            if (i == first_reflection)
+                EXPECT_DOUBLE_EQ (wet, 0.0625);
+            (i < rate / 2 ? early : late) += wet * wet;
+        }
+        EXPECT_GT (early, 0.05);
+        EXPECT_GT (late, 0);
+        EXPECT_LT (late, early * 0.001);
+    }
+}
+
+TEST (GraphInstance, PlayerInterpolatesChannelsWrapsAndStopsOnTheFinalFrame) {
+    const std::array<float, 6> pcm{ 0, 1, 2, 3, 4, 5 };
+    const std::array           tables{ SampleView{ pcm, 3, 2, 24000, 1 } };
+    auto                       graph = compile_text (
+        "graph sample\nparam speed 1\nparam start 0\nparam loop 0\n"
+        "%p:3 = play_buf.ar 0 $speed $start $loop 1\nout.ar 0 %p %p.1 %p.2"
+    );
+    ASSERT_TRUE (graph);
+    const auto check = [&] (float speed, float start, bool loop, std::vector<float> left) {
+        const std::array params{ proto::Pair{ 0, speed },
+                                 proto::Pair{ 1, start },
+                                 proto::Pair{ 2, static_cast<float> (loop) } };
+        GraphInstance    voice (graph, 48000, 4, params, tables);
+        Buses            buses (3, 0, 4);
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            const auto offset = static_cast<std::uint16_t> (i % 4);
+            if (offset == 0)
+                buses.clear_audio();
+            EXPECT_EQ (voice.process (buses, offset), !loop && speed != 0 && i == left.size() - 1);
+            EXPECT_EQ (buses.read_audio (0, offset), left[i]);
+            EXPECT_EQ (buses.read_audio (1, offset), left[i] + 1);
+            EXPECT_EQ (buses.read_audio (2, offset), 0);
+        }
+    };
+    check (1, 0, false, { 0, 1, 2, 3, 4, 4 });
+    check (-1, 2, false, { 4, 3, 2, 1, 0 });
+    check (-1, -0.5F, true, { 2, 4, 3, 2, 1, 0, 2 });
+    check (0, 1.25F, false, { 2.5F, 2.5F, 2.5F });
+    check (1, 2.5F, true, { 2, 0, 1 });
+}
+
+TEST (GraphInstance, MissingBuffersAndInvalidStartsFinishSilently) {
+    const std::array pcm{ 0.75F };
+    std::array       table{ SampleView{ pcm, 1, 1, 44100, 1 } };
+    auto             graph = compile_text (
+        "graph missing\nparam buf 0\nparam start 0\nparam done 0\n"
+        "%p = play_buf.ar $buf 1 $start 0 $done\nout.ar 0 %p"
+    );
+    ASSERT_TRUE (graph);
+    for (const auto [buf, start] : { std::pair{ -0.1F, 0.F },
+                                     std::pair{ 1.F, 0.F },
+                                     std::pair{ 0.F, -0.5F },
+                                     std::pair{ 0.F, 1.F } }) {
+        for (float done : { 0.F, 1.F }) {
+            const std::array params{ proto::Pair{ 0, buf },
+                                     proto::Pair{ 1, start },
+                                     proto::Pair{ 2, done } };
+            GraphInstance    voice (graph, 48000, 1, params, table);
+            Buses            buses (1, 0, 1);
+            EXPECT_EQ (voice.process (buses, 0), done == 1);
+            EXPECT_EQ (buses.read_audio (0, 0), 0);
         }
     }
 }

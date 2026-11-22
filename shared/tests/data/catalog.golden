@@ -75,3 +75,100 @@ unit in {
     done: false
     description: reads consecutive buses starting at bus
 }
+unit saw_osc {
+    rates: kr,ar
+    input: freq read=unit default=440
+    input: phase read=ir default=0
+    outputs: 1
+    done: false
+    description: rising saw oscillator, phase in turns
+}
+unit tri_osc {
+    rates: kr,ar
+    input: freq read=unit default=440
+    input: phase read=ir default=0
+    outputs: 1
+    done: false
+    description: triangle oscillator, phase in turns
+}
+unit pulse_osc {
+    rates: kr,ar
+    input: freq read=unit default=440
+    input: phase read=ir default=0
+    input: width read=unit default=0.5
+    outputs: 1
+    done: false
+    description: bipolar pulse oscillator with variable width
+}
+unit white_noise {
+    rates: kr,ar
+    input: seed read=ir default=1
+    outputs: 1
+    done: false
+    description: seeded xorshift32 white noise
+}
+unit env_adsr {
+    rates: ar
+    input: gate read=kr default=1
+    input: attack read=ir default=0.01
+    input: decay read=ir default=0.1
+    input: sustain read=ir default=0.7
+    input: release read=ir default=0.3
+    input: done read=ir default=0
+    outputs: 1
+    done: true
+    description: linear gated attack, decay, sustain and release
+}
+unit lpf {
+    rates: ar
+    input: signal read=unit required
+    input: cutoff read=unit default=1000
+    outputs: 1
+    done: false
+    description: one-pole low-pass filter, cutoff in hertz
+}
+unit hpf {
+    rates: ar
+    input: signal read=unit required
+    input: cutoff read=unit default=1000
+    outputs: 1
+    done: false
+    description: complementary one-pole high-pass filter, cutoff in hertz
+}
+unit delay {
+    rates: ar
+    input: signal read=unit required
+    input: seconds read=unit default=0.25
+    input: feedback read=unit default=0
+    outputs: 1
+    done: false
+    description: wet feedback delay, one sample to one second
+}
+unit reverb {
+    rates: ar
+    input: signal read=unit required
+    input: feedback read=unit default=0.75
+    input: mix read=unit default=0.25
+    outputs: 1
+    done: false
+    description: mono schroeder reverberator with dry/wet mix
+}
+unit pan2 {
+    rates: ar
+    input: signal read=unit required
+    input: position read=unit default=0
+    outputs: 2
+    done: false
+    description: equal-power stereo pan from -1 to 1
+}
+unit play_buf {
+    rates: ar
+    input: buf read=ir required
+    input: speed read=unit default=1
+    input: start read=ir default=0
+    input: loop read=ir default=0
+    input: done read=ir default=0
+    outputs: 1-16
+    done: true
+    description: linearly interpolated sample playback at source rate
+}

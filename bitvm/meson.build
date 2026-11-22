@@ -27,6 +27,7 @@ bitvm_lib = static_library(
   device_source,
   'src/buses.cpp',
   'src/engine.cpp',
+  'src/effects.cpp',
   'src/graph.cpp',
   'src/node_tree.cpp',
   'src/score.cpp',
@@ -48,7 +49,7 @@ daemon = executable('bitvmd', 'bitvmd/main.cpp', live_sources, dependencies: bit
 
 ctl = executable('bitvmctl', 'tools/ctl.cpp', dependencies: [bitvm_proto_dep, threads_dep], install: true)
 
-executable('bitvm-render', 'tools/render.cpp', dependencies: bitvm_dep, install: true)
+renderer = executable('bitvm-render', 'tools/render.cpp', dependencies: bitvm_dep, install: true)
 
 if gtest_dep.found()
   subdir('tests')

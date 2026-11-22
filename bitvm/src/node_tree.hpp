@@ -12,14 +12,15 @@ namespace bitvm::detail
 {
 
 struct Node {
-    proto::NodeId                  id       = 0;
-    std::uint32_t                  def      = 0;
-    bool                           running  = true;
-    Node*                          parent   = nullptr;
-    Node*                          previous = nullptr;
-    Node*                          next     = nullptr;
-    Node*                          first    = nullptr;
-    Node*                          last     = nullptr;
+    proto::NodeId                  id           = 0;
+    std::uint32_t                  def          = 0;
+    std::uint64_t                  effect_bytes = 0;
+    bool                           running      = true;
+    Node*                          parent       = nullptr;
+    Node*                          previous     = nullptr;
+    Node*                          next         = nullptr;
+    Node*                          first        = nullptr;
+    Node*                          last         = nullptr;
     std::unique_ptr<GraphInstance> synth;
 };
 

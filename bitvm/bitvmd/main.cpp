@@ -42,13 +42,15 @@ run (int argc, char** argv) {
             number (config.late_tolerance_ns);
         } else if (arg == "--buffer-bytes") {
             number (config.buffer_bytes);
+        } else if (arg == "--effect-bytes") {
+            number (config.effect_bytes);
         } else if (arg == "--free-on-disconnect") {
             cleanup = true;
         } else if (arg == "--trace") {
             trace = true;
         } else if (arg == "--help") {
             std::cout << "bitvmd [--name NAME] [--output WAV] [--free-on-disconnect] [--trace] "
-                         "[--late-tolerance-ns NS] [--buffer-bytes BYTES]\n";
+                         "[--late-tolerance-ns NS] [--buffer-bytes BYTES] [--effect-bytes BYTES]\n";
             return 0;
         } else {
             throw std::invalid_argument ("unknown option " + std::string (arg));

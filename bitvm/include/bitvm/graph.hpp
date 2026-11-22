@@ -8,11 +8,22 @@
 #include <vector>
 
 #include "bitvm/buses.hpp"
+#include "bitvm/effects.hpp"
 #include "bitvm/proto/graphdef.hpp"
 #include "bitvm/proto/messages.hpp"
 
 namespace bitvm
 {
+
+// live entries describe frames * channels interleaved samples; an empty entry has zero frames.
+// the table outlives its voices. only the renderer replaces entries while playback is running.
+struct SampleView {
+    std::span<const float> samples;
+    std::uint32_t          frames      = 0;
+    std::uint16_t          channels    = 0;
+    std::uint32_t          sample_rate = 0;
+    std::uint64_t          generation  = 0;
+};
 
 /// @brief validated graph with resolved instructions and flat storage offsets.
 class CompiledGraph {
@@ -21,6 +32,7 @@ public:
     compile (const proto::GraphDef& graph);
 
     [[nodiscard]] const proto::GraphDef& graph () const noexcept;
+    [[nodiscard]] std::uint64_t          effect_bytes (std::uint32_t sample_rate) const noexcept;
 
 private:
     friend class GraphInstance;
@@ -31,6 +43,17 @@ private:
         mul,
         div,
         sin_osc,
+        saw_osc,
+        tri_osc,
+        pulse_osc,
+        white_noise,
+        env_adsr,
+        lpf,
+        hpf,
+        delay,
+        reverb,
+        pan2,
+        play_buf,
         env_perc,
         env_asr,
         out,
@@ -56,6 +79,8 @@ private:
     proto::GraphDef    graph_;
     std::vector<Input> inputs_;
     std::vector<Unit>  units_;
+    std::uint32_t      delays_       = 0;
+    std::uint32_t      reverbs_      = 0;
     std::uint32_t      output_count_ = 0;
 };
 
@@ -67,7 +92,8 @@ public:
         std::shared_ptr<const CompiledGraph> graph,
         std::uint32_t                        sample_rate,
         std::uint16_t                        block_size,
-        std::span<const proto::Pair>         params = {}
+        std::span<const proto::Pair>         params  = {},
+        std::span<const SampleView>          buffers = {}
     );
 
     [[nodiscard]] std::uint16_t param_count () const noexcept;
@@ -92,7 +118,11 @@ private:
     };
 
     struct State {
+        std::size_t   effect_offset   = 0;
+        std::uint64_t generation      = 0;
+        std::uint32_t random          = 0;
         double        phase           = 0;
+        double        coefficient     = 0;
         double        frequency       = 0;
         double        value           = 0;
         double        segment_start   = 0;
@@ -104,6 +134,7 @@ private:
         bool          done            = false;
     };
 
+    void play_buffer (State& state, const float* args, std::span<float> channels) noexcept;
     void prepare_inputs (std::size_t index) noexcept;
     void evaluate (std::size_t index, Buses* buses, std::uint16_t offset) noexcept;
 
@@ -116,6 +147,9 @@ private:
     std::vector<float>                   outputs_;
     std::vector<float>                   first_outputs_;
     std::vector<State>                   states_;
+    std::span<const SampleView>          buffers_;
+    ReverbLayout                         reverb_;
+    std::vector<float>                   effect_memory_;
     std::uint64_t                        active_frames_    = 0;
     std::uint64_t                        block_generation_ = 0;
 };

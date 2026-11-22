@@ -33,11 +33,11 @@ edge_samples () {
     };
 
     // handshake
-    add (Hello{ 0, 1, kU64, 255, kEventMask, std::string (1024, 'x') });
-    add (Hello{ 0, 1, 0, 0, 0, "" });
+    add (Hello{ kVersionMajor, kVersionMinor, kU64, 255, kEventMask, std::string (1024, 'x') });
+    add (Hello{ kVersionMajor, kVersionMinor, 0, 0, 0, "" });
     add (
-        Welcome{ 0,
-                 1,
+        Welcome{ kVersionMajor,
+                 kVersionMinor,
                  0x0123456789abcdefULL,
                  255,
                  255U << 24,
@@ -166,11 +166,18 @@ canonical_samples () {
         out.push_back (Message{ seq++, std::move (body) });
     };
 
-    add (Hello{ 0, 1, 0x1122334455667788ULL, 0, kEventNEnd | kEventLate, "sona" });
     add (
-        Welcome{ 0,
-                 1,
-                 0x1122334455667788ULL,
+        Hello{ kVersionMajor,
+               kVersionMinor,
+               0x6f74821a856543aeULL,
+               0,
+               kEventNEnd | kEventLate,
+               "sona" }
+    );
+    add (
+        Welcome{ kVersionMajor,
+                 kVersionMinor,
+                 0x6f74821a856543aeULL,
                  1,
                  0x01000000,
                  kClientIdSize,

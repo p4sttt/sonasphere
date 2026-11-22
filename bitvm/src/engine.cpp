@@ -141,7 +141,8 @@ struct Engine::Impl {
         notifications (config.max_nodes + config.queue_capacity * 2),
         audio_alloc (config.audio_buses),
         control_alloc (config.control_buses),
-        buffers (config.max_buffers) {
+        buffers (config.max_buffers),
+        sample_views (config.max_buffers) {
         scheduled.reserve (config.queue_capacity);
         for (std::uint32_t i = 0; i < config.out_channels; ++i) {
             audio_alloc[i] = { 1, 255 };
@@ -181,6 +182,9 @@ struct Engine::Impl {
     std::vector<Allocation>                       audio_alloc;
     std::vector<Allocation>                       control_alloc;
     std::vector<Buffer>                           buffers;
+    std::vector<SampleView>                       sample_views;
+    std::uint64_t                                 generation     = 0;
+    std::uint64_t                                 effect_used    = 0;
     std::uint64_t                                 buffer_used    = 0;
     std::uint32_t                                 next_def       = 1;
     std::uint64_t                                 order          = 0;
@@ -199,6 +203,7 @@ struct Engine::Impl {
         tree,
         reset,
         clear_buses,
+        publish_buffer,
         executing
     };
     std::atomic<Maintenance>   maintenance{ Maintenance::idle };
@@ -207,6 +212,16 @@ struct Engine::Impl {
     bool                       tree_found = false;
     std::vector<std::uint32_t> clearing;
     std::uint8_t               resetting = 0;
+
+    std::size_t buffer_id = 0;
+    SampleView  new_view{};
+
+    bool
+    publish_buffer (std::size_t id, SampleView view) {
+        buffer_id = id;
+        new_view  = view;
+        return maintain (Maintenance::publish_buffer);
+    }
 
     bool
     maintain (Maintenance task) {
@@ -456,6 +471,7 @@ void
 Engine::collect () {
     Node* node = nullptr;
     while (impl_->retired.try_pop (node)) {
+        impl_->effect_used -= node->effect_bytes;
         delete node;
         --impl_->owned_nodes;
     }
@@ -463,6 +479,7 @@ Engine::collect () {
     while (impl_->completed.try_pop (bundle)) {
         for (const auto& command : bundle->commands) {
             if (command.node) {
+                impl_->effect_used -= command.node->effect_bytes;
                 --impl_->owned_nodes;
             }
         }
@@ -516,7 +533,8 @@ Engine::submit (
     pending->order   = state.order++;
     pending->commands.reserve (bundle.commands.size());
     pending->created.reserve (bundle.commands.size());
-    std::size_t created = 0;
+    std::size_t   created      = 0;
+    std::uint64_t effect_bytes = 0;
     for (std::size_t i = 0; i < bundle.commands.size(); ++i) {
         PreparedCommand prepared{ bundle.commands[i], nullptr };
         auto            checked = std::visit (
@@ -545,13 +563,21 @@ Engine::submit (
                                 );
                             }
                         }
-                        prepared.node->def     = command.def;
-                        prepared.node->running = !command.paused;
-                        prepared.node->synth   = std::make_unique<GraphInstance> (
+                        const auto bytes =
+                            found->second.graph->effect_bytes (state.config.sample_rate);
+                        if (bytes > state.config.effect_bytes - state.effect_used - effect_bytes) {
+                            return fail (ErrorCode::limit, "effect memory limit");
+                        }
+                        effect_bytes += bytes;
+                        prepared.node->effect_bytes = bytes;
+                        prepared.node->def          = command.def;
+                        prepared.node->running      = !command.paused;
+                        prepared.node->synth        = std::make_unique<GraphInstance> (
                             found->second.graph,
                             state.config.sample_rate,
                             state.config.block_size,
-                            command.params
+                            command.params,
+                            state.sample_views
                         );
                     }
                     ++created;
@@ -581,6 +607,7 @@ Engine::submit (
         return fail (ErrorCode::limit, "rt queue is full");
     }
     state.owned_nodes += created;
+    state.effect_used += effect_bytes;
     ++state.owned_bundles;
     if (bundle.time == 0) {
         ++state.immediate_submitted[client];
@@ -694,6 +721,10 @@ Engine::tree (NodeId id, std::uint16_t depth) const {
 
 void
 Engine::Impl::apply_maintenance (Maintenance task) noexcept {
+    if (task == Maintenance::publish_buffer) {
+        sample_views[buffer_id] = new_view;
+        return;
+    }
     if (task == Maintenance::tree) {
         auto* root = find (query.root);
         if (!root) {
@@ -737,6 +768,11 @@ Engine::Impl::apply_maintenance (Maintenance task) noexcept {
     }
     if (task != Maintenance::reset) {
         return;
+    }
+    for (std::size_t i = 0; i < buffers.size(); ++i) {
+        if (buffers[i].owner == resetting) {
+            sample_views[i] = {};
+        }
     }
     std::erase_if (scheduled, [&] (PreparedBundle* pending) {
         if (pending->client == resetting) {
@@ -791,7 +827,14 @@ Engine::install_sample (std::uint8_t client, LoadedSample sample) {
         return fail (ErrorCode::limit, "buffer limit");
     }
     const auto id = static_cast<std::uint32_t> (slot - s.buffers.begin());
-    *slot         = { std::move (sample.samples), client };
+    if (!s.publish_buffer (
+            id,
+            { sample.samples, sample.frames, sample.channels, sample.sample_rate, ++s.generation }
+        )) {
+        return fail (ErrorCode::io, "audio callback stopped");
+    }
+    // moving the vector transfers its allocation without invalidating the published view.
+    *slot = { std::move (sample.samples), client };
     s.buffer_used += bytes;
     return proto::BufLoaded{ id, sample.frames, sample.channels, sample.sample_rate };
 }
@@ -920,13 +963,24 @@ Engine::call (std::uint8_t client, const proto::CallCommand& command) {
                     if (count > (state.config.buffer_bytes - state.buffer_used) / sizeof (float)) {
                         return fail (ErrorCode::limit, "buffer memory limit");
                     }
-                    state.buffers[id] = { std::vector<float> (count), client };
-                    state.buffer_used += count * sizeof (float);
+                    auto installed = install_sample (
+                        client,
+                        { std::vector<float> (count),
+                          value.frames,
+                          value.channels,
+                          state.config.sample_rate }
+                    );
+                    if (!installed) {
+                        return std::unexpected (installed.error());
+                    }
                     return proto::BufAllocated{ static_cast<std::uint32_t> (id) };
                 }
             } else if constexpr (std::is_same_v<T, proto::BufFree>) {
                 if (value.buf >= state.buffers.size() || state.buffers[value.buf].owner == 0) {
                     return fail (ErrorCode::not_found, "buffer not found");
+                }
+                if (!state.publish_buffer (value.buf, {})) {
+                    return fail (ErrorCode::io, "audio callback stopped");
                 }
                 state.buffer_used -= state.buffers[value.buf].samples.size() * sizeof (float);
                 state.buffers[value.buf] = {};

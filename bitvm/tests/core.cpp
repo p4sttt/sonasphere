@@ -7,6 +7,7 @@
 
 #include "bitvm/engine.hpp"
 #include "bitvm/proto/text.hpp"
+#include "bitvm/sample.hpp"
 #include "bitvm/spsc.hpp"
 #include "bitvm/time_map.hpp"
 
@@ -404,6 +405,69 @@ TEST (Engine, ResetRemovesOwnedNodesAndTheirForeignSubtreesOnly) {
         }
     }
     EXPECT_EQ (ended, 2U);
+}
+
+TEST (Engine, ReusingFreedOrResetBufferCannotRetargetAnExistingVoice) {
+    namespace p = bitvm::proto;
+    for (bool reset : { false, true }) {
+        bitvm::EngineConfig config;
+        config.block_size   = 1;
+        config.max_buffers  = 1;
+        config.buffer_bytes = sizeof (float);
+        bitvm::Engine engine (config);
+        const auto    graph =
+            p::assemble_graph ("graph player\n%p = play_buf.ar 0 1 0 1 1\nout.ar 0 %p");
+        ASSERT_TRUE (graph);
+        auto load = engine.call (1, p::DefLoad{ p::encode_graph (*graph).value() });
+        ASSERT_TRUE (load);
+        const auto def = std::get<p::DefLoaded> (*load).def;
+        ASSERT_TRUE (engine.install_sample (2, { { 0.25F }, 1, 1, 48000 }));
+        ASSERT_TRUE (engine.submit (1, 1, { 0, { p::NodeNew{ kNode, def } } }));
+        std::array<float, 2> out;
+        engine.process (out, 1);
+        EXPECT_EQ (out[0], 0.25F);
+        ASSERT_TRUE (engine.submit (1, 2, { 0, { p::NodeRun{ kNode, false } } }));
+        engine.process (out, 1);
+        if (reset) {
+            ASSERT_TRUE (engine.call (2, p::ClientReset{}));
+        } else {
+            ASSERT_TRUE (engine.call (2, p::BufFree{ 0 }));
+        }
+        ASSERT_TRUE (engine.install_sample (2, { { 0.75F }, 1, 1, 48000 }));
+        ASSERT_TRUE (engine.submit (1, 3, { 0, { p::NodeRun{ kNode, true } } }));
+        engine.process (out, 1);
+        EXPECT_EQ (out[0], 0);
+        EXPECT_EQ (engine.status().nodes, 0U);
+        ASSERT_TRUE (engine.submit (1, 4, { 0, { p::NodeNew{ kNode, def } } }));
+        engine.process (out, 1);
+        EXPECT_EQ (out[0], 0.75F);
+    }
+}
+
+TEST (Engine, EffectBudgetIncludesPendingVoicesAndRecoversAfterRollbackAndRetirement) {
+    namespace p = bitvm::proto;
+    bitvm::EngineConfig config;
+    config.effect_bytes = config.sample_rate * sizeof (float);
+    bitvm::Engine engine (config);
+    auto          graph = p::assemble_graph ("graph echo\ndelay.ar 1").value();
+    auto          load  = engine.call (1, p::DefLoad{ p::encode_graph (graph).value() });
+    ASSERT_TRUE (load);
+    const auto       def = std::get<p::DefLoaded> (*load).def;
+    const p::NodeNew voice{ kNode, def };
+    auto             over = engine.submit (1, 1, { 0, { voice, voice } });
+    ASSERT_FALSE (over);
+    EXPECT_EQ (over.error().code, p::ErrorCode::limit);
+    EXPECT_EQ (over.error().index, 1U);
+    ASSERT_TRUE (engine.submit (1, 2, { 1000000, { voice, p::GroupNew{ kNode } } }));
+    EXPECT_FALSE (engine.submit (1, 3, { 0, { voice } }));
+    std::array<float, 128> output{};
+    engine.process (output, 64);
+    EXPECT_EQ (engine.status().nodes, 0U);
+    ASSERT_TRUE (engine.submit (1, 4, { 0, { voice } }));
+    engine.process (output, 64);
+    ASSERT_TRUE (engine.submit (1, 5, { 0, { p::NodeFree{ { kNode } } } }));
+    engine.process (output, 64);
+    ASSERT_TRUE (engine.submit (1, 6, { 0, { voice } }));
 }
 
 TEST (Engine, SampleLoadingDistinguishesFormatAndIoErrors) {

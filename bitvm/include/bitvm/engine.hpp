@@ -25,6 +25,7 @@ struct EngineConfig {
     std::uint32_t max_buffers       = 64;
     std::uint64_t buffer_bytes      = 64 * 1024 * 1024;
     std::int64_t  late_tolerance_ns = 50000000;
+    std::uint64_t effect_bytes      = 64 * 1024 * 1024;
 };
 
 struct EngineError {
