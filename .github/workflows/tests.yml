@@ -10,23 +10,37 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cxx: g++-14
+            audio: alsa
+          - os: macos-26
+            cxx: clang++
+            audio: coreaudio
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      CXX: g++-14
+      CXX: ${{ matrix.cxx }}
     steps:
       - name: check out sources
         uses: actions/checkout@v7
 
-      - name: install dependencies
+      - name: install linux dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++-14 meson ninja-build pkg-config \
             libgtest-dev libasound2-dev libsndfile1-dev
 
+      - name: install macos dependencies
+        if: runner.os == 'macOS'
+        run: brew install meson ninja pkgconf googletest libsndfile
+
       - name: configure
-        run: meson setup build -Dtests=enabled -Dalsa=enabled -Dsndfile=enabled
+        run: meson setup build -Dtests=enabled -D${{ matrix.audio }}=enabled -Dsndfile=enabled
 
       - name: compile
         run: meson compile -C build
