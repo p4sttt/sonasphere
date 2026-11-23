@@ -23,6 +23,7 @@ DSP-графы и точное исполнение команд. Их связ�
 - [x] Построение инструментов на C++, календарь с упреждением и сменой партии со следующего
   доступного такта, проверка метронома по WAV;
 - [x] [Спецификация языка sona](docs/language.md);
+- [x] [Редактирование в Vim и VS Code](docs/editors.md) с диагностикой, дополнением имён и переходом к определению;
 - [x] Язык sona и интерактивный REPL. Голоса, сэмплы, киты, клипы и эффекты с автоматизацией можно менять во время игры;
 - [x] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций;
 - [x] Установка CLI и стандартной библиотеки из исходного архива Meson на macOS и Linux.
@@ -32,13 +33,13 @@ DSP-графы и точное исполнение команд. Их связ�
 На macOS установите инструменты командной строки Xcode и зависимости Homebrew:
 
 ```sh
-brew install meson ninja pkgconf libsndfile
+brew install meson ninja pkgconf json-c libsndfile
 ```
 
 На Ubuntu 24.04:
 
 ```sh
-sudo apt-get install g++-14 meson ninja-build pkg-config libasound2-dev libsndfile1-dev
+sudo apt-get install g++-14 meson ninja-build pkg-config libjson-c-dev libasound2-dev libsndfile1-dev
 export CXX=g++-14
 ```
 
@@ -51,7 +52,7 @@ meson install -C build-install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-В `bin` установятся `sona`, `bitvmd`, `bitvmctl` и `bitvm-render`, в
+В `bin` установятся `sona`, `sona-lsp`, `bitvmd`, `bitvmctl` и `bitvm-render`, в
 `share/sonasphere/stdlib` — модули `prelude` и `drums`. Для новых терминалов добавьте
 этот `export PATH` в настройки оболочки. Пример ниже копирует композицию в отдельный каталог,
 импортирует установленный кит `drums::studio` и записывает полсекунды стереозвука:
@@ -109,7 +110,7 @@ build/sona/sona --render build/first.wav examples/first.sona
 (включая `std::expected`), Meson **1.3.0+**, Ninja, pkg-config и pthreads.
 На Mac сборка проверена с Apple Clang 17 и macOS SDK 26.2.
 Зависимости для полной сборки на Mac можно установить командой
-`brew install meson ninja pkgconf libsndfile googletest`.
+`brew install meson ninja pkgconf json-c libsndfile googletest`.
 
 Дополнительные зависимости управляются опциями Meson:
 
