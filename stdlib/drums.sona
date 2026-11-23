@@ -13,3 +13,18 @@ studio = kit {
     bd = kicks[0],
     tick = rim {}
 }
+
+fn machine(folder: String) {
+    ret kit {
+        kick = sample { path_join(folder, "kick.wav") },
+        snare = sample { path_join(folder, "snare.wav") },
+        closed_hat = sample { path_join(folder, "closed_hat.wav") },
+        open_hat = sample { path_join(folder, "open_hat.wav") },
+        bd = kick, sd = snare, hh = closed_hat, oh = open_hat,
+        snare_rush = sub { sd, -, sd, sub { sd, sd, sd } },
+        hat_roll = sub { hh, hh, hh }
+    }
+}
+
+round = machine("hits/round")
+snap = machine("hits/snap")

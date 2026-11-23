@@ -34,8 +34,9 @@ def check_wave(path, expected_frames=None):
 
 def check_install(prefix, work):
     bindir = prefix / "bin"
-    example = Path(__file__).resolve().parents[1] / "examples/beat.sona"
-    shutil.copyfile(example, work / "beat.sona")
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for name in ("beat.sona", "breakcore.sona"):
+        shutil.copyfile(examples / name, work / name)
     env = {"PATH": str(bindir), "XDG_RUNTIME_DIR": str(work)}
 
     def run(*args, **kwargs):
@@ -52,6 +53,40 @@ def check_install(prefix, work):
         raise RuntimeError(f"incomplete command at eof: {incomplete}")
     run("sona", "--render", "offline.wav", "beat.sona")
     check_wave(work / "offline.wav", expected_frames=24000)
+
+    run("sona", "--render", "breakcore.wav", "breakcore.sona")
+    # four bars at 192 bpm, a 78 ms echo, and a 115 ms room tail.
+    check_wave(work / "breakcore.wav", expected_frames=249264)
+    data = (work / "breakcore.wav").read_bytes()[44:]
+    peak = max(abs(left) for left, _ in struct.iter_unpack("<ff", data))
+    tail = data[240000 * 8:]
+    if peak >= 1 or not any(abs(left) > 0.001 for left, _ in struct.iter_unpack("<ff", tail)):
+        raise ValueError("expected headroom and an audible breakcore tail")
+
+    # each isolated quarter must sound identical under its long and short names.
+    banks = []
+    for bank in ("round", "snap"):
+        hits = []
+        for names in ("bd, sd, hh, oh", "kick, snare, closed_hat, open_hat"):
+            (work / "layout.sona").write_text(
+                f"import drums::{bank} as box\n"
+                f"with box as verse {{ beat = [{names}] }}\n"
+                "play clip { parallel = [verse::beat], duration = 1_bar }\n"
+            )
+            run("sona", "--render", "layout.wav", "layout.sona")
+            hits.append((work / "layout.wav").read_bytes()[44:])
+        if hits[0] != hits[1]:
+            raise ValueError(f"{bank}: aliases changed the sound")
+        banks.append(hits[0])
+    for frame in range(0, 96000, 24000):
+        # compare the first 40 ms of each attack.
+        start, end = frame * 8, (frame + 1920) * 8
+        attacks = [[left for left, _ in struct.iter_unpack("<ff", bank[start:end])] for bank in banks]
+        if min(max(map(abs, attack)) for attack in attacks) < 0.05:
+            raise ValueError(f"missing drum at frame {frame}")
+        difference = sum((a - b) ** 2 for a, b in zip(*attacks)) / 1920
+        if difference < 0.001:
+            raise ValueError(f"kits sound too similar at frame {frame}")
 
     # a partial install must diagnose its own missing library even if the source tree exists.
     incomplete = work / "incomplete/bin"

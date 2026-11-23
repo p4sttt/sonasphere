@@ -1,0 +1,12 @@
+effect distortion(input, drive = 3, gain = 0.6) {
+    x = input * drive
+    square = x * x
+    ret x * (27 + square) / (27 + 9 * square) * gain
+}
+
+effect reverb(input, wet = 0.35) {
+    early = delayed(input, 11_ms) * 0.45 + delayed(input, 17_ms) * 0.32
+    scatter = early + delayed(early, 23_ms) * 0.62 - delayed(early, 37_ms) * 0.42
+    room = scatter + delayed(scatter, 47_ms) * 0.53 + delayed(scatter, 61_ms) * 0.34
+    ret input + room * wet
+}
