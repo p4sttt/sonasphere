@@ -1,0 +1,45 @@
+{
+  "name": "Sona",
+  "scopeName": "source.sona",
+  "patterns": [
+    { "name": "comment.line.double-slash.sona", "match": "//.*$" },
+    { "name": "comment.block.sona", "begin": "/\\*", "end": "\\*/" },
+    {
+      "name": "string.quoted.double.sona",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.sona", "match": "\\\\[\"\\\\n]" },
+        { "name": "invalid.illegal.escape.sona", "match": "\\\\." }
+      ]
+    },
+    {
+      "match": "\\b(fn|instrument|effect)\\b(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "storage.type.function.sona" },
+        "2": { "name": "entity.name.function.sona" }
+      }
+    },
+    { "name": "keyword.control.sona", "match": "\\b(?:import|as|with|play|ret)\\b" },
+    { "name": "keyword.other.sona", "match": "\\b(?:array|sub|keypoints)\\b" },
+    { "name": "constant.other.note.sona", "match": "\\b[A-G][#b]?-?[0-9]+\\b" },
+    {
+      "name": "constant.numeric.sona",
+      "match": "[0-9]+(?:\\.[0-9]+)?(?:(?:_(?:Hz|ms|s|bpm|cps|bars?))\\b)?"
+    },
+    { "name": "punctuation.accessor.sona", "match": "::" },
+    {
+      "match": "(:)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "punctuation.separator.type.sona" },
+        "2": { "name": "entity.name.type.sona" }
+      }
+    },
+    { "name": "support.function.sona", "match": "\\b(?:sine|perc|delayed|midi|seq|kit|sample|clip|bezier|_path_join)\\b" },
+    { "name": "constant.language.sona", "match": "\\b(?:cells|points)\\b" },
+    { "name": "entity.name.namespace.sona", "match": "[A-Za-z_][A-Za-z0-9_]*(?=[ \\t]*::)" },
+    { "name": "variable.function.sona", "match": "[A-Za-z_][A-Za-z0-9_]*(?=[ \\t]*[({])" },
+    { "name": "variable.other.sona", "match": "[A-Za-z_][A-Za-z0-9_]*" },
+    { "name": "keyword.operator.sona", "match": "[-+*/=]" }
+  ]
+}

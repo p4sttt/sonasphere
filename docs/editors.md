@@ -34,12 +34,12 @@ source ~/.vim/sona.vim
 cd editors/vscode
 npm ci
 npx --yes @vscode/vsce@3.6.2 package --allow-missing-repository --follow-symlinks
-code --install-extension ./sona-0.1.0.vsix
+code --install-extension ./sona-0.1.1.vsix
 cd ../..
 code examples/beat.sona
 ```
 
-Готовый VSIX также устанавливается командой **Extensions: Install from VSIX…**. В правой части строки состояния появится язык **Sona**. Если VS Code запущен из Dock и не видит сервер, укажите абсолютный путь из `command -v sona-lsp` в пользовательской настройке `sona.serverPath` и выполните **Developer: Reload Window**. Для дополнения служит команда **Trigger Suggest**, для перехода — **Go to Definition** (F12), для ошибок — панель **Problems**.
+Готовый VSIX также устанавливается командой **Extensions: Install from VSIX…**. В правой части строки состояния появится язык **Sona**. В `examples/beat.sona` редактор подсветит, например, команду `play`, величину `2_cps` и имя модуля в `studio::bd`. Цвета задаёт выбранная тема. Если VS Code запущен из Dock и не видит сервер, укажите абсолютный путь из `command -v sona-lsp` в пользовательской настройке `sona.serverPath` и выполните **Developer: Reload Window**. Для дополнения служит команда **Trigger Suggest**, для перехода — **Go to Definition** (F12), для ошибок — панель **Problems**.
 
 ## Проверка на композиции
 

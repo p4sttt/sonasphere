@@ -2,7 +2,7 @@
   "name": "sona",
   "displayName": "Sonasphere",
   "description": "Редактирование композиций .sona с помощью sona-lsp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "sonasphere",
   "license": "GPL-2.0-only",
   "engines": { "vscode": "^1.82.0" },
@@ -10,6 +10,7 @@
   "categories": ["Programming Languages"],
   "contributes": {
     "languages": [{ "id": "sona", "aliases": ["Sona"], "extensions": [".sona"] }],
+    "grammars": [{ "language": "sona", "scopeName": "source.sona", "path": "./syntaxes/sona.tmLanguage.json" }],
     "configuration": {
       "title": "Sonasphere",
       "properties": {
