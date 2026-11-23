@@ -1,5 +1,6 @@
 #pragma once
 #include "sona/language.hpp"
+#include "sona/midi.hpp"
 
 namespace sona::lang
 {
@@ -10,7 +11,7 @@ struct Snapshot {
 };
 class Player {
 public:
-    explicit Player (ConnectionOptions options = {});
+    explicit Player (ConnectionOptions options = {}, std::unique_ptr<MidiOutput> midi = {});
     ~Player ();
     Player (const Player&)                                    = delete;
     Player&                         operator= (const Player&) = delete;

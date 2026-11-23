@@ -64,8 +64,17 @@ struct Program {
     bool                    incomplete = false;
 };
 Program parse (Source source);
+struct PulseGrid {
+    struct Segment {
+        long double seconds, pulse, period;
+    };
+    std::vector<Segment> segments;
+    Tick                 time_at (long double pulse) const;
+    long double          position_at (Tick time) const;
+};
 struct Composition {
-    Scene scene;
+    PulseGrid pulses;
+    Scene     scene;
     // time from the start, in nanoseconds; an absent end denotes infinity.
     Pattern             events;
     std::optional<Tick> musical_end, audible_end;

@@ -49,7 +49,7 @@ jobs:
       - name: configure from the source archive
         run: |
           meson setup build "$RUNNER_TEMP/source" --prefix="$RUNNER_TEMP/install" \
-            -Dtests=enabled -D${{ matrix.audio }}=enabled -Dsndfile=enabled
+            -Dtests=enabled -Dmidi=enabled -D${{ matrix.audio }}=enabled -Dsndfile=enabled
 
       - name: compile
         run: meson compile -C build

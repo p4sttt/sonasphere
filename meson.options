@@ -4,3 +4,4 @@ option('coreaudio', type: 'feature', value: 'auto', description: 'Core Audio pla
 option('jack', type: 'feature', value: 'disabled', description: 'JACK graph output in bitvmd (also PipeWire via pw-jack)')
 option('sndfile', type: 'feature', value: 'enabled', description: 'Sample file loading in bitvm (libsndfile)')
 option('fuzz', type: 'boolean', value: false, description: 'libFuzzer targets in shared/ (clang only; add -Db_sanitize=address,undefined for useful runs)')
+option('midi', type: 'feature', value: 'auto', description: 'Live MIDI Clock output in sona')
