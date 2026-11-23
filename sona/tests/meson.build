@@ -1,4 +1,4 @@
-foreach name : ['client_wire', 'musical_clock', 'language', 'live_session', 'live_language', 'file_modes']
+foreach name : ['client_wire', 'musical_clock', 'language', 'live_session', 'live_language', 'file_modes', 'repl_input']
   test(
     name,
     executable(name, name + '.cpp', dependencies: [sona_dep, gtest_dep]),
