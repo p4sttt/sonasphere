@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include "midi_clock.hpp"
 
 namespace sona::lang
 {
@@ -34,9 +35,12 @@ struct Player::Impl {
     std::shared_ptr<const Snapshot>           last;
     std::vector<std::string>                  errors;
     bool                                      exiting = false, closing = false;
+    std::unique_ptr<MidiClock>                midi;
     std::thread                               worker;
-    explicit Impl (ConnectionOptions o) :
-        options (std::move (o)), worker ([this] {
+    Impl (ConnectionOptions o, std::unique_ptr<MidiOutput> output) :
+        options (std::move (o)),
+        midi (output ? std::make_unique<MidiClock> (std::move (output)) : nullptr),
+        worker ([this] {
             loop();
         }) {}
     void
@@ -162,7 +166,8 @@ struct Player::Impl {
         );
     }
 };
-Player::Player (ConnectionOptions o) : impl_ (std::make_unique<Impl> (std::move (o))) {}
+Player::Player (ConnectionOptions o, std::unique_ptr<MidiOutput> midi) :
+    impl_ (std::make_unique<Impl> (std::move (o), std::move (midi))) {}
 Player::~Player () {
     abort();
     {
@@ -204,6 +209,8 @@ Player::publish (std::shared_ptr<const Snapshot> snapshot) {
         return std::unexpected (calendar.error());
     }
     r->calendar = std::move (*calendar);
+    if (i.midi)
+        i.midi->publish (at, composition);
     if (i.active)
         i.active->stop_at = at;
     i.retire (i.pending, now);
@@ -218,6 +225,8 @@ Player::stop () {
     auto            now = monotonic_ns();
     i.advance (now);
     auto at = i.boundary (now);
+    if (i.midi)
+        i.midi->stop (at);
     i.retire (i.pending, now);
     if (i.active) {
         i.active->stop_at = at;
@@ -238,6 +247,8 @@ Player::abort () {
     auto&           i = *impl_;
     std::lock_guard lock (i.mutex);
     auto            now = monotonic_ns();
+    if (i.midi)
+        i.midi->abort();
     i.advance (now);
     i.retire (i.active, now);
     i.retire (i.pending, now);
@@ -266,6 +277,10 @@ Player::sounding () const {
 std::vector<std::string>
 Player::take_errors () {
     std::lock_guard lock (impl_->mutex);
+    if (impl_->midi) {
+        if (auto error = impl_->midi->take_error())
+            impl_->errors.push_back (std::move (*error));
+    }
     return std::exchange (impl_->errors, {});
 }
 std::vector<Diagnostic>

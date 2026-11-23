@@ -22,6 +22,7 @@ sona_lib = static_library(
   'src/calendar.cpp',
   'src/parser.cpp',
   'src/live.cpp',
+  'src/midi_clock.cpp',
   'src/files.cpp',
   'src/render.cpp',
   'src/evaluate.cpp',
@@ -41,9 +42,27 @@ sona_dep = declare_dependency(
   dependencies: bitvm_proto_dep,
 )
 
+midi_source = 'src/midi_unavailable.cpp'
+midi_deps = []
+if host_machine.system() == 'darwin'
+  midi_dep = dependency('appleframeworks', modules: ['CoreMIDI', 'CoreFoundation'], required: get_option('midi'))
+  if midi_dep.found()
+    midi_source = 'src/midi_coremidi.cpp'
+    midi_deps += midi_dep
+  endif
+elif host_machine.system() == 'linux'
+  midi_dep = dependency('alsa', required: get_option('midi'))
+  if midi_dep.found()
+    midi_source = 'src/midi_alsa.cpp'
+    midi_deps += midi_dep
+  endif
+elif get_option('midi').enabled()
+  error('MIDI output requires CoreMIDI on macOS or ALSA Sequencer on Linux')
+endif
+
 sona_cli = executable(
-  'sona', 'app/main.cpp', 'app/input.cpp',
-  dependencies: [sona_dep, dependency('libedit')],
+  'sona', 'app/main.cpp', 'app/input.cpp', midi_source,
+  dependencies: [sona_dep, dependency('libedit')] + midi_deps,
   install: true,
 )
 

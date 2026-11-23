@@ -3,3 +3,4 @@ option('alsa', type: 'feature', value: 'auto', description: 'ALSA audio backend 
 option('coreaudio', type: 'feature', value: 'auto', description: 'Core Audio playback on macOS')
 option('sndfile', type: 'feature', value: 'enabled', description: 'Sample file loading in bitvm (libsndfile)')
 option('fuzz', type: 'boolean', value: false, description: 'libFuzzer targets in shared/ (clang only; add -Db_sanitize=address,undefined for useful runs)')
+option('midi', type: 'feature', value: 'auto', description: 'Live MIDI Clock output in sona')

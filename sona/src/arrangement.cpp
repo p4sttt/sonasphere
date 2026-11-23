@@ -35,6 +35,38 @@ struct MeterSpan {
     Real      start, end, anchor;
     Transport transport;
 };
+Real
+pulse_period (Transport t) {
+    return t.cps ? t.bar() * t.denominator / (96 * t.numerator) : 60 / (24 * t.tempo);
+}
+PulseGrid
+pulse_grid (const std::vector<MeterSpan>& clocks, Transport fallback) {
+    PulseGrid grid{ { { 0, 0, pulse_period (fallback) } } };
+    auto      change = [&] (Real seconds, Transport transport) {
+        auto  period = pulse_period (transport);
+        auto& prev   = grid.segments.back();
+        if (seconds == prev.seconds)
+            prev.period = period;
+        else if (period != prev.period)
+            grid.segments.push_back (
+                { seconds, prev.pulse + (seconds - prev.seconds) / prev.period, period }
+            );
+    };
+    Real end     = 0;
+    auto ordered = clocks;
+    std::ranges::sort (ordered, {}, &MeterSpan::start);
+    for (auto span : ordered) {
+        if (span.end <= end)
+            continue;
+        if (end < span.start)
+            change (end, fallback);
+        change (std::max (end, span.start), span.transport);
+        end = span.end;
+    }
+    if (std::isfinite (end))
+        change (end, fallback);
+    return grid;
+}
 struct Plan {
     PartPtr                root;
     Real                   music, pass, audio;
@@ -260,8 +292,12 @@ class Arranger {
             end = length;
         auto root    = group (std::move (parts));
         root->cutoff = length;
-        if (clocks.empty())
-            clocks.push_back ({ 0, end, 0, t });
+        // silence after the last child still belongs to the enclosing clip's transport.
+        Real covered = 0;
+        for (auto span : clocks)
+            covered = std::max (covered, span.end);
+        if (covered < end)
+            clocks.push_back ({ covered, end, 0, t });
         return { root, end, end, last (*root, kInfinity, kInfinity), std::move (clocks) };
     }
     Plan
@@ -313,6 +349,7 @@ public:
             return tick (x);
         };
         auto result         = std::make_shared<Composition>();
+        result->pulses      = pulse_grid (p.clocks, clock);
         result->scene       = std::move (scene_);
         result->musical_end = end (p.music);
         result->audible_end = end (p.audio);
@@ -352,6 +389,25 @@ public:
     }
 };
 }  // namespace
+Tick
+PulseGrid::time_at (Real pulse) const {
+    auto it =
+        std::upper_bound (segments.begin(), segments.end(), pulse, [] (Real x, const Segment& s) {
+            return x < s.pulse;
+        });
+    auto& span = it == segments.begin() ? segments.front() : *std::prev (it);
+    return tick (span.seconds + (pulse - span.pulse) * span.period);
+}
+Real
+PulseGrid::position_at (Tick time) const {
+    Real seconds = Real (time) / 1e9L;
+    auto it =
+        std::upper_bound (segments.begin(), segments.end(), seconds, [] (Real x, const Segment& s) {
+            return x < s.seconds;
+        });
+    auto& span = *std::prev (it);
+    return span.pulse + (seconds - span.seconds) / span.period;
+}
 std::shared_ptr<const Composition>
 arrange (V v, Transport clock) {
     return Arranger{}.run (v, clock);

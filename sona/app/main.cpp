@@ -105,11 +105,14 @@ meta (std::string_view line, Editor& editor, Player& player) {
 }  // namespace
 int
 main (int argc, char** argv) {
-    sona::ConnectionOptions options;
-    std::optional<fs::path> file, output;
-    bool                    watch = false, positional = false;
-    const char*             usage =
-        "usage: sona [--name SERVER] [--watch] [file.sona]\n"
+    sona::ConnectionOptions    options;
+    std::optional<fs::path>    file, output;
+    bool                       watch = false, positional = false;
+    std::optional<std::string> midi_port;
+    bool                       list_midi = false;
+    const char*                usage =
+        "usage: sona [--name SERVER] [--midi-clock PORT] [--watch] [file.sona]\n"
+        "       sona --list-midi-outputs\n"
         "       sona --render out.wav file.sona\n"
         "interactive commands: play, :stop, :abort, :save \"file.sona\", :load \"file.sona\"\n";
     for (int i = 1; i < argc; ++i) {
@@ -118,6 +121,10 @@ main (int argc, char** argv) {
             positional = true;
         else if (!positional && arg == "--name" && i + 1 < argc)
             options.name = argv[++i];
+        else if (!positional && arg == "--list-midi-outputs")
+            list_midi = true;
+        else if (!positional && arg == "--midi-clock" && !midi_port && i + 1 < argc)
+            midi_port = argv[++i];
         else if (!positional && arg == "--watch")
             watch = true;
         else if (!positional && arg == "--render" && !output && i + 1 < argc)
@@ -132,9 +139,22 @@ main (int argc, char** argv) {
             return 2;
         }
     }
-    if (((watch || output) && !file) || (watch && output)) {
+    if (((watch || output) && !file) || (output && (watch || midi_port)) ||
+        (list_midi && argc != 2)) {
         std::cerr << usage;
         return 2;
+    }
+    if (list_midi) {
+        auto ports = sona::midi_outputs();
+        if (!ports) {
+            std::cerr << "error: " << ports.error() << '\n';
+            return 1;
+        }
+        if (ports->empty())
+            std::cout << "No MIDI outputs available.\n";
+        for (auto& port : *ports)
+            std::cout << port.id << '\t' << port.name << '\n';
+        return 0;
     }
     if (output) {
         auto program = read_program (*file);
@@ -153,7 +173,16 @@ main (int argc, char** argv) {
         }
         return 0;
     }
-    Player           player (options);
+    std::unique_ptr<sona::MidiOutput> midi;
+    if (midi_port) {
+        auto result = sona::open_midi_output (*midi_port);
+        if (!result) {
+            std::cerr << "error: " << result.error() << '\n';
+            return 1;
+        }
+        midi = std::move (*result);
+    }
+    Player           player (options, std::move (midi));
     Editor           editor (player);
     struct sigaction action{};
     action.sa_handler = interrupt;
