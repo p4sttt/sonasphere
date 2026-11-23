@@ -1,9 +1,14 @@
 sona_inc = include_directories('include')
 library_install_dir = get_option('datadir') / 'sonasphere' / 'stdlib'
+installed_library = get_option('prefix') / library_install_dir
 paths = configuration_data()
-paths.set_quoted('SONA_DATA_LIBRARY', library_install_dir)
+fs = import('fs')
+library_from_bin = fs.is_absolute(library_install_dir) ? library_install_dir : fs.relative_to(
+  installed_library, get_option('prefix') / get_option('bindir'),
+)
+paths.set_quoted('SONA_DATA_LIBRARY', library_from_bin)
 paths.set_quoted('SONA_BUILD_LIBRARY', meson.project_source_root() / 'stdlib')
-paths.set_quoted('SONA_INSTALLED_LIBRARY', get_option('prefix') / library_install_dir)
+paths.set_quoted('SONA_INSTALLED_LIBRARY', installed_library)
 paths.set_quoted('SONA_BUILD_RENDERER', renderer.full_path())
 paths.set_quoted('SONA_BUILD_BIN', meson.current_build_dir())
 configure_file(output: 'sona_paths.hpp', configuration: paths)

@@ -33,16 +33,10 @@ fs::path
 library_directory () {
     if (auto p = std::getenv ("SONA_STDLIB"))
         return p;
-    auto            directory = executable_directory();
-    std::error_code ec;
-    if (!directory.empty()) {
-        auto installed = directory.parent_path() / SONA_DATA_LIBRARY;
-        if (fs::is_regular_file (installed / "prelude.sona", ec))
-            return installed;
-    }
-    if (fs::exists (fs::path (SONA_BUILD_LIBRARY) / "prelude.sona"))
+    auto directory = executable_directory();
+    if (directory == SONA_BUILD_BIN)
         return SONA_BUILD_LIBRARY;
-    return SONA_INSTALLED_LIBRARY;
+    return directory.empty() ? fs::path (SONA_INSTALLED_LIBRARY) : directory / SONA_DATA_LIBRARY;
 }
 V
 value (Type t, const Span& span, std::string name, Real n, std::vector<V> items, Fields fields) {

@@ -4,6 +4,7 @@ foreach name : ['client_wire', 'musical_clock', 'language', 'live_session', 'liv
     executable(name, name + '.cpp', dependencies: [sona_dep, gtest_dep]),
     suite: 'sona',
     env: [
+      'SONA_STDLIB=' + meson.project_source_root() / 'stdlib',
       'SONA_FIRST_EXAMPLE=' + meson.project_source_root() / 'examples/first.sona',
       'SONA_TEST_CLI=' + sona_cli.full_path(),
       'SONA_TEST_DAEMON=' + daemon.full_path(),
