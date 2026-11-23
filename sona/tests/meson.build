@@ -13,3 +13,8 @@ foreach name : ['client_wire', 'musical_clock', 'language', 'live_session', 'liv
     depends: [daemon, sona_cli, renderer],
   )
 endforeach
+
+test(
+  'lsp', find_program('python3'), args: [files('lsp.py'), sona_lsp],
+  suite: 'sona',
+)

@@ -40,6 +40,12 @@ sona_dep = declare_dependency(
 
 sona_cli = executable('sona', 'app/main.cpp', dependencies: sona_dep, install: true)
 
+sona_lsp = executable(
+  'sona-lsp', 'lsp/main.cpp', 'lsp/coordinates.cpp', 'lsp/symbols.cpp',
+  dependencies: [sona_dep, dependency('json-c', version: '>=0.15', include_type: 'system')],
+  install: true,
+)
+
 if gtest_dep.found()
   subdir('tests')
 endif

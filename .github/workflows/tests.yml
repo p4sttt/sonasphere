@@ -33,11 +33,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++-14 meson ninja-build pkg-config \
-            libgtest-dev libasound2-dev libsndfile1-dev
+            libgtest-dev libjson-c-dev libasound2-dev libsndfile1-dev
 
       - name: install macos dependencies
         if: runner.os == 'macOS'
-        run: brew install meson ninja pkgconf googletest libsndfile
+        run: brew install meson ninja pkgconf json-c googletest libsndfile
 
       - name: package sources
         run: |
@@ -63,3 +63,4 @@ jobs:
           mv build "$RUNNER_TEMP/tested-build"
           mv "$RUNNER_TEMP/source" "$RUNNER_TEMP/tested-source"
           python3 "$RUNNER_TEMP/tested-source/tests/installed_cli.py" "$RUNNER_TEMP/install"
+          python3 "$RUNNER_TEMP/tested-source/sona/tests/lsp.py" "$RUNNER_TEMP/install/bin/sona-lsp"
