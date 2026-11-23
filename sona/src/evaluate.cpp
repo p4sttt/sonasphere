@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -38,6 +39,56 @@ library_directory () {
         return SONA_BUILD_LIBRARY;
     return directory.empty() ? fs::path (SONA_INSTALLED_LIBRARY) : directory / SONA_DATA_LIBRARY;
 }
+fs::path
+source_path (const fs::path& path) {
+    std::error_code ec;
+    auto            key = fs::weakly_canonical (fs::absolute (path), ec);
+    return ec ? fs::absolute (path).lexically_normal() : key;
+}
+fs::path
+module_path (const Node& import, const SourceBuffers& buffers) {
+    const auto& module = import.children.front();
+    bool        quoted = module.form == Form::string;
+    auto        name   = quoted ? module.text : module.text + ".sona";
+    auto        local  = source_path (import.span.source->path.parent_path() / name);
+    if (quoted || buffers.contains (local) || fs::exists (local))
+        return local;
+    return source_path (library_directory() / name);
+}
+std::optional<Program>
+module_program (const fs::path& path, const SourceBuffers& buffers) {
+    if (auto it = buffers.find (path); it != buffers.end())
+        return parse ({ path, it->second });
+    std::error_code ec;
+    if (!fs::is_regular_file (path, ec))
+        return {};
+    std::ifstream input (path, std::ios::binary);
+    if (!input)
+        return {};
+    return parse ({ path, { std::istreambuf_iterator<char> (input), {} } });
+}
+namespace
+{
+constexpr std::pair<std::string_view, Type> kNative[] = {
+    { "sine", Type::builtin },       { "perc", Type::builtin },  { "delayed", Type::builtin },
+    { "midi", Type::builtin },       { "seq", Type::builtin },   { "kit", Type::builtin },
+    { "sample", Type::builtin },     { "clip", Type::builtin },  { "bezier", Type::builtin },
+    { "_path_join", Type::builtin }, { "cells", Type::grid },    { "points", Type::grid },
+    { "_step", Type::shape },        { "_linear", Type::shape }, { "_fadein", Type::shape },
+    { "_fadeout", Type::shape }
+};
+}
+std::span<const std::string_view>
+native_names () {
+    static constexpr auto names = [] {
+        std::array<std::string_view, std::size (kNative)> result;
+        for (size_t i = 0; i < result.size(); ++i)
+            result[i] = kNative[i].first;
+        return result;
+    }();
+    return names;
+}
+
 V
 value (Type t, const Span& span, std::string name, Real n, std::vector<V> items, Fields fields) {
     return std::make_shared<Value> (
@@ -144,6 +195,7 @@ note (const Node& n) {
     return pitch (n.span, ((negative ? -oct : oct) + 1) * 12 + keys[s[0] - 'A'] + accidental);
 }
 class Evaluator {
+    const SourceBuffers&     buffers_;
     std::deque<Scope>        scopes_;
     std::deque<Program>      modules_;
     std::map<fs::path, V>    imports_;
@@ -169,8 +221,8 @@ class Evaluator {
                 chain += p.string() + " -> ";
             error (where, "cyclic import: " + chain + path.string());
         }
-        std::ifstream f (path);
-        if (!f)
+        auto program = module_program (path, buffers_);
+        if (!program)
             error (where, "cannot open module '" + path.string() + "'");
         importing_.push_back (path);
         struct Pop {
@@ -179,8 +231,7 @@ class Evaluator {
                 v.pop_back();
             }
         } pop{ importing_ };
-        auto& mod =
-            modules_.emplace_back (parse ({ path, { std::istreambuf_iterator<char> (f), {} } }));
+        auto& mod = modules_.emplace_back (std::move (*program));
         if (!mod.errors.empty()) {
             result_.errors.insert (result_.errors.end(), mod.errors.begin(), mod.errors.end());
             throw Invalid{};
@@ -197,14 +248,9 @@ class Evaluator {
     }
     V
     module (const Node& n) {
-        const auto& module        = n.children.front();
-        bool        explicit_path = module.form == Form::string;
-        auto        name          = explicit_path ? module.text : module.text + ".sona";
-        auto        file          = n.span.source->path.parent_path() / name;
-        if (!explicit_path && !fs::exists (file))
-            file = library_directory() / name;
+        auto file = module_path (n, buffers_);
+        result_.resources.push_back ({ n.children.front().span, file, true });
         auto v = load (file, n.span, base_);
-        result_.resources.push_back ({ module.span, fs::absolute (file).lexically_normal(), true });
         for (size_t i = 1; i < n.children.size(); ++i)
             v = member (v, n.children[i].text, n.children[i].span);
         return v;
@@ -891,26 +937,16 @@ class Evaluator {
     }
 
 public:
+    explicit Evaluator (const SourceBuffers& buffers) : buffers_ (buffers) {}
     Evaluation
     run (const std::vector<Node>& stmts) {
         Span s{ std::make_shared<Source> (Source{ "<stdlib>", "" }), 0, 0 };
         try {
             auto& native = scope (nullptr);
-            for (auto name : { "sine",
-                               "perc",
-                               "delayed",
-                               "midi",
-                               "seq",
-                               "kit",
-                               "sample",
-                               "clip",
-                               "bezier",
-                               "_path_join" })
-                native.values[name] = value (Type::builtin, s, name);
-            for (auto name : { "cells", "points" })
-                native.values[name] = value (Type::grid, s, name);
-            for (auto name : { "step", "linear", "fadein", "fadeout" })
-                native.values[std::string ("_") + name] = value (Type::shape, s, name);
+            for (auto [name, t] : kNative) {
+                native.values[std::string (name)] =
+                    value (t, s, std::string (t == Type::shape ? name.substr (1) : name));
+            }
             base_         = &native;
             auto prelude  = load (library_directory() / "prelude.sona", s, &native);
             base_         = &scope (&native);
@@ -937,6 +973,9 @@ public:
                 } else
                     root = instantiate (eval (e, env), e.span);
                 auto t = resolve (env, "tempo", n.span), m = resolve (env, "meter", n.span);
+                if (t->type != Type::bpm && t->type != Type::cps)
+                    error (n.span, "expected BPM or CPS for tempo");
+                expect (m, Type::meter, n.span);
                 result_.composition = arrange (
                     root,
                     { t->number, t->type == Type::cps, m->items[0]->number, m->items[1]->number }
@@ -955,7 +994,7 @@ public:
 };
 }  // namespace
 Evaluation
-evaluate (const std::vector<Node>& stmts) {
-    return Evaluator{}.run (stmts);
+evaluate (const std::vector<Node>& stmts, const SourceBuffers& buffers) {
+    return Evaluator{ buffers }.run (stmts);
 }
 }  // namespace sona::lang

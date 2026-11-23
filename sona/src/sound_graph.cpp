@@ -9,6 +9,8 @@ namespace sona::lang
 {
 SampleInfo
 inspect_sample (V v) {
+    if (!std::filesystem::is_regular_file (v->name))
+        error (v->span, "cannot open sample '" + v->name + "'");
     std::ifstream in (v->name, std::ios::binary);
     if (!in)
         error (v->span, "cannot open sample '" + v->name + "'");

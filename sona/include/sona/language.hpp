@@ -1,7 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <span>
 #include "sona/calendar.hpp"
 
 namespace sona::lang
@@ -53,6 +55,8 @@ struct Node {
     Span              span;
     std::string       text;
     std::vector<Node> children;
+    // spelling of a declaration or each component of a qualified reference.
+    std::vector<Span> identifiers{};
 };
 struct Program {
     std::vector<Node>       statements;
@@ -84,7 +88,13 @@ struct Evaluation {
     std::vector<Diagnostic>            errors;
     std::vector<ResourceUse>           resources{};
 };
-Evaluation            evaluate (const std::vector<Node>& statements);
+using SourceBuffers = std::map<std::filesystem::path, std::string>;
+std::filesystem::path             source_path (const std::filesystem::path& path);
+std::filesystem::path             module_path (const Node& import, const SourceBuffers& buffers);
+std::span<const std::string_view> native_names ();
+std::optional<Program>
+module_program (const std::filesystem::path& path, const SourceBuffers& buffers);
+Evaluation evaluate (const std::vector<Node>& statements, const SourceBuffers& buffers = {});
 std::filesystem::path executable_directory ();
 std::filesystem::path library_directory ();
 }  // namespace sona::lang

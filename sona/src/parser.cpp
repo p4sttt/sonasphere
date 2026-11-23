@@ -191,8 +191,11 @@ class Parser {
             }
             if (c == ':' && i < s.size() && s[i] == ':')
                 ++i;
-            if (std::string_view ("+-*/()[]{},=:").find (c) == std::string_view::npos)
+            if (std::string_view ("+-*/()[]{},=:").find (c) == std::string_view::npos) {
+                while (i < s.size() && (static_cast<unsigned char> (s[i]) & 0xc0) == 0x80)
+                    ++i;
                 issue (a, i, "unexpected character");
+            }
             add (Kind::symbol);
         }
         tokens_.push_back ({ Kind::eof, {}, s.size(), s.size() });
@@ -234,19 +237,49 @@ class Parser {
             fail ("expected a name");
         return tokens_[pos_++].text;
     }
-    std::string
-    path () {
-        auto p = word();
-        while (eat ("::"))
-            p += "::" + word();
-        return p;
+    Span
+    spelling () const {
+        const auto& token = tokens_[pos_ - 1];
+        return { source_, token.begin, token.end };
     }
     Node
-    node (Form f, size_t begin, std::string name = {}, std::vector<Node> children = {}) {
+    path () {
+        auto begin  = t().begin;
+        auto name   = word();
+        auto result = node (Form::name, begin, name);
+        result.identifiers.push_back (spelling());
+        while (eat ("::")) {
+            result.text += "::";
+            if (t().kind != Kind::word) {
+                issue (t().begin, t().end, "expected a name");
+                result_.incomplete |= t().kind == Kind::eof;
+                auto end = spelling().end;
+                result.identifiers.push_back ({ source_, end, end });
+                result.span.end = end;
+                break;
+            }
+            result.text += word();
+            result.identifiers.push_back (spelling());
+            result.span.end = spelling().end;
+        }
+        return result;
+    }
+    Node
+    node (
+        Form              f,
+        size_t            begin,
+        std::string       name     = {},
+        std::vector<Node> children = {},
+        std::vector<Span> names    = {}
+    ) {
         return { f,
-                 { source_, begin, tokens_[pos_ - 1].end },
+                 { source_,
+                   begin,
+                   children.empty() ? spelling().end :
+                                      std::max (spelling().end, children.back().span.end) },
                  std::move (name),
-                 std::move (children) };
+                 std::move (children),
+                 std::move (names) };
     }
     enum class Items {
         expr,
@@ -259,21 +292,25 @@ class Parser {
         std::vector<Node> v;
         lines();
         while (!eat (close)) {
+            if (t().kind == Kind::eof) {
+                issue (t().begin, t().end, "expected '" + std::string (close) + "'");
+                result_.incomplete = true;
+                break;
+            }
             auto a = t().begin;
             if (mode == Items::params) {
                 auto              name = word();
+                auto              id   = spelling();
                 std::vector<Node> parts;
                 if (eat (":")) {
-                    auto begin = t().begin;
-                    auto type  = path();
-                    parts.push_back (node (Form::name, begin, type));
+                    parts.push_back (path());
                 }
                 bool def = eat ("=");
                 if (def) {
                     lines();
                     parts.push_back (expr (0, true));
                 }
-                auto p = node (Form::parameter, a, name, std::move (parts));
+                auto p = node (Form::parameter, a, name, std::move (parts), { id });
                 if (def)
                     p.children.back() = Node{ Form::field,
                                               p.children.back().span,
@@ -283,10 +320,11 @@ class Parser {
             } else if (mode == Items::args && t().kind == Kind::word &&
                        t (1).kind == Kind::symbol && t (1).text == "=") {
                 auto name = word();
+                auto id   = spelling();
                 need ("=");
                 lines();
                 auto value = expr (0, true);
-                v.push_back (node (Form::field, a, name, { std::move (value) }));
+                v.push_back (node (Form::field, a, name, { std::move (value) }, { id }));
             } else {
                 auto next = pos_ + 1;
                 while (next < tokens_.size() && tokens_[next].kind == Kind::newline)
@@ -301,6 +339,8 @@ class Parser {
             lines();
             if (eat (close))
                 break;
+            if (t().kind == Kind::eof)
+                continue;
             need (",");
             lines();
         }
@@ -311,6 +351,11 @@ class Parser {
         auto a = t().begin;
         need ("{");
         auto v = statements (true);
+        if (t().kind == Kind::eof) {
+            issue (t().begin, t().end, "expected '}'");
+            result_.incomplete = true;
+            return { Form::block, { source_, a, t().end }, {}, std::move (v) };
+        }
         need ("}");
         return node (Form::block, a, {}, std::move (v));
     }
@@ -347,15 +392,14 @@ class Parser {
         if (eat ("with")) {
             auto kit = path();
             auto b   = body();
-            return node (Form::with, a, kit, { std::move (b) });
+            return node (Form::with, a, kit.text, { std::move (b) }, std::move (kit.identifiers));
         }
         auto k = t().kind;
         if (k == Kind::number || k == Kind::string) {
             auto s = tokens_[pos_++].text;
             return node (k == Kind::number ? Form::number : Form::string, a, s);
         }
-        auto s = path();
-        return node (Form::name, a, s);
+        return path();
     }
     Node
     expr (int min = 0, bool enclosed = false) {
@@ -409,11 +453,12 @@ class Parser {
                              { "effect", Form::effect } }) {
             if (eat (s)) {
                 auto name = word();
+                auto id   = spelling();
                 need ("(");
                 auto v = items (")", Items::params);
                 lines();
                 v.push_back (body());
-                return node (f, a, name, std::move (v));
+                return node (f, a, name, std::move (v), { id });
             }
         }
         if (eat ("import")) {
@@ -427,17 +472,26 @@ class Parser {
             };
             while (eat ("::")) {
                 auto begin = t().begin;
-                name       = word();
+                if (t().kind != Kind::word) {
+                    issue (begin, t().end, "expected a name");
+                    result_.incomplete |= t().kind == Kind::eof;
+                    auto end = spelling().end;
+                    parts.push_back ({ Form::name, { source_, end, end }, {}, {} });
+                    break;
+                }
+                name = word();
                 parts.push_back (node (Form::name, begin, name));
             }
-            if (eat ("as"))
+            auto id = spelling();
+            if (eat ("as")) {
                 name = word();
-            else if (name.empty() || !letter (name.front()) ||
-                     !std::ranges::all_of (name, [] (char c) {
-                         return letter (c) || digit (c);
-                     }))
+                id   = spelling();
+            } else if (name.empty() || !letter (name.front()) ||
+                       !std::ranges::all_of (name, [] (char c) {
+                           return letter (c) || digit (c);
+                       }))
                 fail ("give this module a name with 'as'");
-            return node (Form::import, a, name, std::move (parts));
+            return node (Form::import, a, name, std::move (parts), { id });
         }
         if (at ("play") || at ("ret")) {
             auto f = eat ("play") ? Form::play : Form::ret;
@@ -450,16 +504,17 @@ class Parser {
         if (eat ("with")) {
             auto p = path();
             need ("as");
-            auto name   = word();
-            auto target = node (Form::name, a, p);
-            auto b      = body();
-            return node (Form::context, a, name, { std::move (target), std::move (b) });
+            auto name = word();
+            auto id   = spelling();
+            auto b    = body();
+            return node (Form::context, a, name, { std::move (p), std::move (b) }, { id });
         }
         auto name = word();
+        auto id   = spelling();
         need ("=");
         lines();
         auto v = expr();
-        return node (Form::assignment, a, name, { std::move (v) });
+        return node (Form::assignment, a, name, { std::move (v) }, { id });
     }
     std::vector<Node>
     statements (bool block) {
