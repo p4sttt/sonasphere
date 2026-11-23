@@ -62,6 +62,7 @@ jobs:
           meson install -C build --no-rebuild
           mv build "$RUNNER_TEMP/tested-build"
           mv "$RUNNER_TEMP/source" "$RUNNER_TEMP/tested-source"
+          python3 "$RUNNER_TEMP/tested-source/tests/monitor_pty.py" "$RUNNER_TEMP/install"
           python3 "$RUNNER_TEMP/tested-source/tests/installed_cli.py" "$RUNNER_TEMP/install"
           python3 "$RUNNER_TEMP/tested-source/sona/tests/lsp.py" "$RUNNER_TEMP/install/bin/sona-lsp"
           export SONA_TEST_CLI="$RUNNER_TEMP/install/bin/sona"
