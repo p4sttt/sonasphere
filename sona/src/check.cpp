@@ -80,6 +80,7 @@ annotation (const Node& n) {
 class Checker {
     const ResolveName& resolve_;
     const Node&        function_;
+    const CheckSample& sample_;
     using Locals = std::map<std::string, Var>;
     Var
     expr (const Node& n, Locals& env) {
@@ -119,7 +120,7 @@ class Checker {
                 error (n.span, "unknown unit '" + unit + "'");
             }
             case Form::string:
-                return var (bit (Type::string));
+                return var (bit (Type::string), value (Type::string, n.span, n.text));
             case Form::rest:
                 return var (bit (Type::rest));
             case Form::unary: {
@@ -234,8 +235,11 @@ class Checker {
                 require (arg, bit (Type::seconds), x.span);
             if (name == "midi")
                 require (arg, bit (Type::number), x.span);
-            if (name == "sample" && (key.empty() || key == "path"))
+            if (name == "sample" && (key.empty() || key == "path")) {
                 require (arg, bit (Type::string), x.span);
+                if (arg->known)
+                    sample_ (arg->known, x.span, n.span);
+            }
             if (name == "delayed")
                 require (
                     arg,
@@ -290,6 +294,9 @@ class Checker {
             if (n.form == Form::assignment) {
                 auto v      = expr (n.children[0], env);
                 env[n.text] = v;
+            } else if (n.form == Form::import) {
+                auto module = resolve_ (n);
+                env[n.text] = var (bit (module->type), module);
             } else if (n.form == Form::play)
                 error (n.span, "play is only allowed at top level");
             else
@@ -299,7 +306,8 @@ class Checker {
     }
 
 public:
-    Checker (const Node& f, const ResolveName& r) : resolve_ (r), function_ (f) {}
+    Checker (const Node& f, const ResolveName& r, const CheckSample& sample) :
+        resolve_ (r), function_ (f), sample_ (sample) {}
     void
     run () {
         Locals env;
@@ -323,7 +331,7 @@ public:
 };
 }  // namespace
 void
-check_function (const Node& n, const ResolveName& resolve) {
-    Checker (n, resolve).run();
+check_function (const Node& n, const ResolveName& resolve, const CheckSample& sample) {
+    Checker (n, resolve, sample).run();
 }
 }  // namespace sona::lang

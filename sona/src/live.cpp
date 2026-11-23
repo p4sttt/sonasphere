@@ -20,15 +20,6 @@ struct Performance {
         return origin + calendar->horizon();
     }
 };
-std::string
-binding (const Node& n) {
-    if (n.form == Form::import && n.text.empty()) {
-        auto& path = n.children.front().text;
-        auto  sep  = path.rfind ("::");
-        return path.substr (sep == path.npos ? 0 : sep + 2);
-    }
-    return n.text;
-}
 Tick
 absolute (Tick origin, Tick offset) {
     return offset > INT64_MAX - origin ? INT64_MAX : origin + offset;
@@ -42,7 +33,7 @@ struct Player::Impl {
     std::vector<std::unique_ptr<Performance>> retired;
     std::shared_ptr<const Snapshot>           last;
     std::vector<std::string>                  errors;
-    bool                                      exiting = false;
+    bool                                      exiting = false, closing = false;
     std::thread                               worker;
     explicit Impl (ConnectionOptions o) :
         options (std::move (o)), worker ([this] {
@@ -144,9 +135,11 @@ struct Player::Impl {
                     errors.push_back ("scene retirement acknowledgement timed out");
                 auto old = std::move (retired[i]);
                 retired.erase (retired.begin() + i);
+                closing = true;
                 lock.unlock();
                 auto ok = old->session->close();
                 lock.lock();
+                closing = false;
                 record (ok);
             }
             if (exiting && retired.empty())
@@ -195,9 +188,8 @@ Player::publish (std::shared_ptr<const Snapshot> snapshot) {
     if (!i.active && !i.pending)
         at = std::max (at, now + r->session->client()->welcome().output_latency_ns + 20000000);
     r->origin = at;
-    if (composition->musical_end && composition->audible_end)
-        r->release_at =
-            absolute (at, std::max (*composition->musical_end, *composition->audible_end));
+    if (auto end = composition->end())
+        r->release_at = absolute (at, *end);
     auto pattern = std::make_shared<Pattern> (
         [run = r.get(), composition] (Window w) -> Result<std::vector<TimedEvent>> {
             w.end = std::min (w.end, run->stop_at - run->origin);
@@ -253,6 +245,11 @@ Player::abort () {
     return {};
 }
 bool
+Player::busy () const {
+    std::lock_guard lock (impl_->mutex);
+    return impl_->active || impl_->pending || !impl_->retired.empty() || impl_->closing;
+}
+bool
 Player::playing () const {
     auto&           i = *impl_;
     std::lock_guard lock (i.mutex);
@@ -279,7 +276,7 @@ Editor::apply (const Program& p, bool replace_all) {
     if (!replace_all) {
         std::erase_if (next, [&] (auto& old) {
             return std::ranges::any_of (p.statements, [&] (auto& n) {
-                return n.form != Form::play && binding (n) == binding (old);
+                return n.form != Form::play && n.text == old.text;
             });
         });
     }
@@ -288,7 +285,9 @@ Editor::apply (const Program& p, bool replace_all) {
     if (!result.errors.empty())
         return result.errors;
     if (result.composition) {
-        auto snapshot = std::make_shared<Snapshot> (Snapshot{ next, result.composition });
+        auto snapshot = std::make_shared<Snapshot> (
+            Snapshot{ next, result.composition, std::move (result.resources) }
+        );
         if (auto ok = player_.publish (snapshot); !ok) {
             auto play = std::ranges::find (next, Form::play, &Node::form);
             return { { play->span, ok.error(), {} } };

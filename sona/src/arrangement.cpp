@@ -12,6 +12,10 @@ tick (Real seconds) {
     auto ns = seconds * 1000000000.L;
     if (ns >= Real (INT64_MAX) || !std::isfinite (ns))
         return INT64_MAX;
+    // adding exact millisecond sections can land one ulp above an integral nanosecond.
+    auto lower = std::floor (ns);
+    if (lower > 0 && std::nextafter (ns, Real (0)) == lower)
+        return static_cast<Tick> (lower);
     return static_cast<Tick> (std::ceil (ns));
 }
 struct Part;

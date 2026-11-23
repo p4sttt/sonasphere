@@ -10,7 +10,9 @@ namespace sona::lang
 SampleInfo
 inspect_sample (V v) {
     std::ifstream in (v->name, std::ios::binary);
-    auto          bytes = [&] (char* p, size_t n) {
+    if (!in)
+        error (v->span, "cannot open sample '" + v->name + "'");
+    auto bytes = [&] (char* p, size_t n) {
         if (!in.read (p, n))
             error (v->span, "invalid or truncated WAV: " + v->name);
     };

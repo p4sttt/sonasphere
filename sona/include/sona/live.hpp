@@ -6,6 +6,7 @@ namespace sona::lang
 struct Snapshot {
     std::vector<Node>                  statements;
     std::shared_ptr<const Composition> composition;
+    std::vector<ResourceUse>           resources;
 };
 class Player {
 public:
@@ -16,6 +17,7 @@ public:
     Result<void>                    publish (std::shared_ptr<const Snapshot> snapshot);
     Result<void>                    stop ();
     Result<void>                    abort ();
+    bool                            busy () const;
     bool                            playing () const;
     std::shared_ptr<const Snapshot> sounding () const;
     std::vector<std::string>        take_errors ();

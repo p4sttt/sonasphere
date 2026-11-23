@@ -37,12 +37,29 @@ struct Scene {
     std::vector<Trigger>                                       effects;
 };
 
+// resource numbers assigned to a live scene or to a fresh offline score.
+struct SceneHandles {
+    proto::NodeId              root_ = proto::kRootGroup;
+    std::vector<std::uint32_t> definitions_, buffers_, buses_;
+    std::vector<proto::NodeId> groups_, effects_;
+
+    Result<proto::NodeNew> voice (const Scene& scene, const Trigger& note) const;
+    Result<proto::NodeSet> adjust (const Scene& scene, const Adjust& change) const;
+
+private:
+    Result<std::vector<proto::Pair>> resolve (
+        const Scene&                  scene,
+        const std::vector<Parameter>& params,
+        std::size_t                   definition
+    ) const;
+};
+
 enum class AttachMode {
     preserve,
     reset_range
 };
 
-class Session {
+class Session : private SceneHandles {
 public:
     Session (ConnectionOptions options, Scene scene, AttachMode mode = AttachMode::preserve) :
         options_ (std::move (options)), scene_ (std::move (scene)), mode_ (mode) {}
@@ -66,24 +83,19 @@ public:
     play (std::int64_t time, std::span<const MusicalEvent> events);
 
 private:
-    Result<void>  attach (bool same_server);
-    Result<void>  restore ();
-    Result<void>  create_root ();
-    proto::NodeId marker_     = 0;
-    std::uint32_t marker_def_ = 0;
-    Result<void>  barrier ();
-    Result<void>  release_partial ();
-    proto::NodeId root_      = proto::kRootGroup;
-    bool          uncertain_ = false;
-    std::uint8_t  assigned_  = 0;
-    Result<std::vector<proto::Pair>>
-    resolve (const std::vector<Parameter>& params, std::size_t definition) const;
-    Result<proto::NodeNew>     voice (const Trigger& note);
-    ConnectionOptions          options_;
-    Scene                      scene_;
-    AttachMode                 mode_;
-    std::unique_ptr<Client>    client_;
-    std::vector<std::uint32_t> definitions_, buffers_, buses_;
-    std::vector<proto::NodeId> groups_, effects_;
+    Result<void>            attach (bool same_server);
+    Result<void>            restore ();
+    Result<void>            create_root ();
+    proto::NodeId           marker_     = 0;
+    std::uint32_t           marker_def_ = 0;
+    Result<void>            barrier ();
+    Result<void>            release_partial ();
+    bool                    uncertain_ = false;
+    std::uint8_t            assigned_  = 0;
+    Result<proto::NodeNew>  voice (const Trigger& note);
+    ConnectionOptions       options_;
+    Scene                   scene_;
+    AttachMode              mode_;
+    std::unique_ptr<Client> client_;
 };
 }  // namespace sona

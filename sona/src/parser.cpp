@@ -90,10 +90,10 @@ invalid_utf8 (std::string_view s) {
     return {};
 }
 class Parser {
-    std::shared_ptr<const Source> source_;
-    Program                       result_;
-    std::vector<Token>            tokens_;
-    size_t                        pos_ = 0, depth_ = 0;
+    std::shared_ptr<Source> source_;
+    Program                 result_;
+    std::vector<Token>      tokens_;
+    size_t                  pos_ = 0, depth_ = 0;
     void
     issue (size_t a, size_t b, std::string s) {
         result_.errors.push_back ({ { source_, a, b }, std::move (s), {} });
@@ -417,12 +417,27 @@ class Parser {
             }
         }
         if (eat ("import")) {
-            auto        p = path();
-            std::string name;
+            auto first  = t();
+            auto quoted = first.kind == Kind::string;
+            if (quoted)
+                ++pos_;
+            std::string name = quoted ? std::filesystem::path (first.text).stem().string() : word();
+            std::vector<Node> parts{
+                node (quoted ? Form::string : Form::name, first.begin, first.text)
+            };
+            while (eat ("::")) {
+                auto begin = t().begin;
+                name       = word();
+                parts.push_back (node (Form::name, begin, name));
+            }
             if (eat ("as"))
                 name = word();
-            auto target = node (Form::name, a, p);
-            return node (Form::import, a, name, { std::move (target) });
+            else if (name.empty() || !letter (name.front()) ||
+                     !std::ranges::all_of (name, [] (char c) {
+                         return letter (c) || digit (c);
+                     }))
+                fail ("give this module a name with 'as'");
+            return node (Form::import, a, name, std::move (parts));
         }
         if (at ("play") || at ("ret")) {
             auto f = eat ("play") ? Form::play : Form::ret;
@@ -477,6 +492,8 @@ public:
         }
         lex();
         result_.statements = statements (false);
+        for (const auto& statement : result_.statements)
+            source_->statement_ends.push_back (statement.span.end);
         return std::move (result_);
     }
 };

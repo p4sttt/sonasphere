@@ -15,9 +15,7 @@ namespace sona::lang
 {
 namespace fs = std::filesystem;
 fs::path
-library_directory () {
-    if (auto p = std::getenv ("SONA_STDLIB"))
-        return p;
+executable_directory () {
     std::error_code ec;
     fs::path        executable;
 #ifdef __APPLE__
@@ -29,8 +27,16 @@ library_directory () {
 #else
     executable = fs::read_symlink ("/proc/self/exe", ec);
 #endif
-    if (!ec && !executable.empty()) {
-        auto installed = executable.parent_path().parent_path() / SONA_DATA_LIBRARY;
+    return ec ? fs::path{} : executable.parent_path();
+}
+fs::path
+library_directory () {
+    if (auto p = std::getenv ("SONA_STDLIB"))
+        return p;
+    auto            directory = executable_directory();
+    std::error_code ec;
+    if (!directory.empty()) {
+        auto installed = directory.parent_path() / SONA_DATA_LIBRARY;
         if (fs::is_regular_file (installed / "prelude.sona", ec))
             return installed;
     }
@@ -75,14 +81,6 @@ struct Scope {
 namespace
 {
 struct Invalid {};
-std::string
-leaf (const Node& n) {
-    if (n.form != Form::import || !n.text.empty())
-        return n.text;
-    auto& path = n.children[0].text;
-    auto  pos  = path.rfind ("::");
-    return path.substr (pos == path.npos ? 0 : pos + 2);
-}
 void
 expect (V v, Type t, const Span& s) {
     if (v->type != t)
@@ -205,18 +203,18 @@ class Evaluator {
     }
     V
     module (const Node& n) {
-        auto p    = n.children[0].text;
-        auto sep  = p.find ("::");
-        auto name = p.substr (0, sep) + ".sona";
-        auto file = n.span.source->path.parent_path() / name;
-        if (!fs::exists (file))
+        const auto& module        = n.children.front();
+        bool        explicit_path = module.form == Form::string;
+        auto        name          = explicit_path ? module.text : module.text + ".sona";
+        auto        file          = n.span.source->path.parent_path() / name;
+        if (!explicit_path && !fs::exists (file))
             file = library_directory() / name;
         auto v = load (file, n.span, base_);
-        while (sep != p.npos) {
-            auto start = sep + 2;
-            sep        = p.find ("::", start);
-            v          = member (v, p.substr (start, sep - start), n.span);
-        }
+        result_.resources.push_back (
+            { { module.span }, n.span, fs::absolute (file).lexically_normal(), true }
+        );
+        for (size_t i = 1; i < n.children.size(); ++i)
+            v = member (v, n.children[i].text, n.children[i].span);
         return v;
     }
     V
@@ -234,7 +232,7 @@ class Evaluator {
                 result_.errors.push_back ({ n.span, "ret outside a value block", {} });
                 continue;
             }
-            auto name = leaf (n);
+            auto name = n.text;
             if (!env.defs.emplace (name, &n).second)
                 result_.errors.push_back ({ n.span, "duplicate definition of '" + name + "'", {} });
         }
@@ -252,9 +250,15 @@ class Evaluator {
             if (n->form != Form::function && n->form != Form::effect && n->form != Form::instrument)
                 continue;
             try {
-                check_function (*n, [&] (const Node& ref) {
-                    return lookup (env, ref);
-                });
+                check_function (
+                    *n,
+                    [&] (const Node& ref) {
+                        return ref.form == Form::import ? module (ref) : lookup (env, ref);
+                    },
+                    [&] (V path, const Span& arg, const Span& owner) {
+                        sample (path, arg, owner);
+                    }
+                );
             } catch (const Diagnostic& d) {
                 result_.errors.push_back (d);
                 env.failed.insert (name);
@@ -279,7 +283,7 @@ class Evaluator {
         if (std::ranges::find (resolving_, n) != resolving_.end()) {
             std::string chain;
             for (auto* p : resolving_)
-                chain += leaf (*p) + " -> ";
+                chain += p->text + " -> ";
             error (s, "cyclic definition: " + chain + name);
         }
         resolving_.push_back (n);
@@ -384,7 +388,7 @@ class Evaluator {
                 return eval (n.children[0], env);
             if (n.form == Form::play)
                 error (n.span, "play is only allowed at top level");
-            auto name = leaf (n);
+            auto name = n.text;
             if (env.values.contains (name))
                 error (n.span, "duplicate local name '" + name + "'");
             env.values[name] = definition (n, env);
@@ -586,6 +590,18 @@ class Evaluator {
         return value (Type::curve, n.span, {}, 0, points);
     }
     V
+    sample (V path, const Span& argument, const Span& s) {
+        auto file = fs::absolute (s.source->path.parent_path() / path->name).lexically_normal();
+        auto expressions = path->string_origins;
+        if (expressions.empty())
+            expressions.push_back (path->span);
+        expressions.push_back (argument);
+        result_.resources.push_back ({ std::move (expressions), s, file, false });
+        auto sample = value (Type::sample, s, file.string());
+        inspect_sample (sample);
+        return sample;
+    }
+    V
     builtin (V fn, const Arguments& args, const Span& s, bool call) {
         auto name = fn->name;
         if (name == "seq") {
@@ -660,13 +676,7 @@ class Evaluator {
         if (name == "sample") {
             auto path = get ("path");
             expect (path, Type::string, path->span);
-            auto file = fs::absolute (s.source->path.parent_path() / path->name).lexically_normal();
-            std::ifstream in (file, std::ios::binary);
-            if (!in)
-                error (path->span, "cannot open sample '" + file.string() + "'");
-            auto sample = value (Type::sample, s, file.string());
-            inspect_sample (sample);
-            return sample;
+            return sample (path, path->span, s);
         }
         if (name == "clip") {
             if (f.contains ("parallel") == f.contains ("sequential"))
@@ -756,7 +766,12 @@ class Evaluator {
                 else
                     positive (v);
             } else {
-                auto argument  = std::make_shared<Value> (*v);
+                auto argument = std::make_shared<Value> (*v);
+                if (v->type == Type::string) {
+                    if (argument->string_origins.empty())
+                        argument->string_origins.push_back (v->span);
+                    argument->string_origins.push_back (x.span);
+                }
                 argument->span = x.span;
                 args.emplace_back (key, argument);
             }
