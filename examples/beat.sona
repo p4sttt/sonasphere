@@ -1,0 +1,5 @@
+import drums::studio
+
+tempo = 2_cps
+beat = [studio::bd, -, studio::tick, -]
+play clip { parallel = [beat], duration = 1_bar }

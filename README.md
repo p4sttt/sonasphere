@@ -24,7 +24,46 @@ DSP-графы и точное исполнение команд. Их связ�
   доступного такта, проверка метронома по WAV;
 - [x] [Спецификация языка sona](docs/language.md);
 - [x] Язык sona и интерактивный REPL. Голоса, сэмплы, киты, клипы и эффекты с автоматизацией можно менять во время игры;
-- [x] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций.
+- [x] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций;
+- [x] Установка CLI и стандартной библиотеки из исходного архива Meson на macOS и Linux.
+
+## Установка
+
+На macOS установите инструменты командной строки Xcode и зависимости Homebrew:
+
+```sh
+brew install meson ninja pkgconf libsndfile
+```
+
+На Ubuntu 24.04:
+
+```sh
+sudo apt-get install g++-14 meson ninja-build pkg-config libasound2-dev libsndfile1-dev
+export CXX=g++-14
+```
+
+Из корня репозитория или распакованного архива `sonasphere-*.tar.xz` выполните:
+
+```sh
+meson setup build-install --prefix="$HOME/.local" --buildtype=release -Dtests=disabled
+meson compile -C build-install
+meson install -C build-install
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+В `bin` установятся `sona`, `bitvmd`, `bitvmctl` и `bitvm-render`, в
+`share/sonasphere/stdlib` — модули `prelude` и `drums`. Для новых терминалов добавьте
+этот `export PATH` в настройки оболочки. Пример ниже копирует композицию в отдельный каталог,
+импортирует установленный кит `drums::studio` и записывает полсекунды стереозвука:
+
+```sh
+demo=$(mktemp -d)
+cp examples/beat.sona "$demo/beat.sona"
+(cd "$demo" && sona --render beat.wav beat.sona)
+```
+
+Для живого исполнения запустите `sona "$demo/beat.sona"`. При первом подключении `sona`
+запустит `bitvmd` через `PATH`.
 
 ## Сыграть в REPL
 
@@ -206,9 +245,15 @@ meson compile -C build-fuzz
 meson test -C build-fuzz --suite fuzz --print-errorlogs
 ```
 
-[GitHub Actions workflow `tests`](.github/workflows/tests.yml) собирает проект и запускает тесты
-на Ubuntu 24.04 с GCC 14 и macOS 26 с Apple Clang при push в `main`. Для ручного запуска
-выберите **Actions → tests → Run workflow**.
+В чистом Git-дереве `meson dist -C build` создаёт архив в `build/meson-dist`, пересобирает
+его, запускает тесты сборки и проверяет установку. После установки в отдельный префикс
+проверку CLI можно повторить командой `python3 tests/installed_cli.py "$HOME/.local"`.
+Она запускает пример с импортом стандартного кита, проверяет WAV, автозапуск демона,
+ответ на `status` и звук, записанный демоном. Аудиоустройство для этой проверки не требуется.
+
+[GitHub Actions workflow `tests`](.github/workflows/tests.yml) при push в `main` собирает проект
+из архива на Ubuntu 24.04 с GCC 14 и macOS 26 с Apple Clang, запускает тесты и проверяет
+установленный CLI из отдельного каталога. Для ручного запуска выберите **Actions → tests → Run workflow**.
 
 ## Устройство репозитория
 

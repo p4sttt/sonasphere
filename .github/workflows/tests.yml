@@ -39,11 +39,27 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install meson ninja pkgconf googletest libsndfile
 
-      - name: configure
-        run: meson setup build -Dtests=enabled -D${{ matrix.audio }}=enabled -Dsndfile=enabled
+      - name: package sources
+        run: |
+          meson setup pack -Dtests=disabled
+          meson dist -C pack --no-tests
+          mkdir "$RUNNER_TEMP/source"
+          tar -xf pack/meson-dist/*.tar.xz -C "$RUNNER_TEMP/source" --strip-components=1
+
+      - name: configure from the source archive
+        run: |
+          meson setup build "$RUNNER_TEMP/source" --prefix="$RUNNER_TEMP/install" \
+            -Dtests=enabled -D${{ matrix.audio }}=enabled -Dsndfile=enabled
 
       - name: compile
         run: meson compile -C build
 
       - name: run tests
         run: meson test -C build --no-rebuild --print-errorlogs
+
+      - name: check the installed cli
+        run: |
+          meson install -C build --no-rebuild
+          mv build "$RUNNER_TEMP/tested-build"
+          mv "$RUNNER_TEMP/source" "$RUNNER_TEMP/tested-source"
+          python3 "$RUNNER_TEMP/tested-source/tests/installed_cli.py" "$RUNNER_TEMP/install"
