@@ -1,0 +1,24 @@
+tempo = 0.5_cps
+meter = 4/4
+
+effect quieter(input, gain = 0.5) {
+    ret input * gain
+}
+
+instrument pluck(freq = 110_Hz) {
+    ret sine(freq) * perc(5_ms, 180_ms) * 0.25
+}
+
+low = pluck { 110_Hz }
+high = pluck { freq = 220_Hz }
+tick = pluck { 880_Hz, length = 50_ms }
+
+bass = [low, -, high, -]
+pulse = [tick, tick, tick, tick]
+song = clip {
+    parallel = [bass, pulse],
+    duration = 2_bars,
+    effects = [quieter { gain = 0.8 }]
+}
+
+play song

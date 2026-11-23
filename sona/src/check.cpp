@@ -1,0 +1,329 @@
+#include "check.hpp"
+#include <algorithm>
+#include <optional>
+#include <set>
+
+namespace sona::lang
+{
+namespace
+{
+using Types = uint32_t;
+constexpr Types
+bit (Type t) {
+    return Types{ 1 } << static_cast<unsigned> (t);
+}
+constexpr Types kAll    = (bit (Type::curve) << 1) - 1;
+constexpr Types kScalar = (bit (Type::cps) << 1) - 1;
+constexpr Types kTime   = bit (Type::seconds) | bit (Type::bars);
+constexpr Types kSound  = bit (Type::sample) | bit (Type::voice);
+constexpr Types kMusic  = kSound | bit (Type::clip) | bit (Type::pattern) | bit (Type::sequence);
+constexpr Types kAudio  = bit (Type::signal) | bit (Type::number);
+struct Variable {
+    Types               allowed;
+    std::optional<Span> previous;
+    V                   known;
+};
+using Var = std::shared_ptr<Variable>;
+Var
+var (Types allowed = kAll, V known = {}) {
+    return std::make_shared<Variable> (Variable{ allowed, {}, known });
+}
+std::string
+describe (Types mask) {
+    if (mask == kAll)
+        return "Value";
+    if (mask == kSound)
+        return "Sound";
+    std::string text;
+    for (unsigned i = 0; bit (static_cast<Type> (i)) <= bit (Type::curve); ++i) {
+        if (mask & (Types{ 1 } << i)) {
+            if (!text.empty())
+                text += " or ";
+            text += type_name (static_cast<Type> (i));
+        }
+    }
+    return text;
+}
+void
+require (Var x, Types accepted, const Span& where) {
+    auto next = x->allowed & accepted;
+    if (!next) {
+        std::string help;
+        if (x->previous) {
+            auto& s     = *x->previous;
+            auto  begin = s.source->text.rfind ('\n', s.begin ? s.begin - 1 : 0);
+            help =
+                "previous constraint at " + s.source->path.string() + ":" +
+                std::to_string (
+                    1 + std::count (s.source->text.begin(), s.source->text.begin() + s.begin, '\n')
+                ) +
+                ":" + std::to_string (s.begin - (begin == std::string::npos ? 0 : begin + 1) + 1);
+        }
+        error (where, "expected " + describe (accepted) + ", found " + describe (x->allowed), help);
+    }
+    if (next != x->allowed || !x->previous)
+        x->previous = where;
+    x->allowed = next;
+}
+Types
+annotation (const Node& n) {
+    if (n.text == "Sound")
+        return kSound;
+    Types result = 0;
+    for (unsigned i = 0; i <= static_cast<unsigned> (Type::curve); ++i)
+        if (type_name (static_cast<Type> (i)) == n.text)
+            result |= Types{ 1 } << i;
+    if (!result)
+        error (n.span, "unknown type '" + n.text + "'");
+    return result;
+}
+class Checker {
+    const ResolveName& resolve_;
+    const Node&        function_;
+    using Locals = std::map<std::string, Var>;
+    Var
+    expr (const Node& n, Locals& env) {
+        auto children = [&] {
+            for (auto& ch : n.children)
+                expr (ch, env);
+        };
+        switch (n.form) {
+            case Form::name: {
+                if (auto it = env.find (n.text); it != env.end())
+                    return it->second;
+                if (auto sep = n.text.find ("::"); sep != n.text.npos) {
+                    auto local = env.find (n.text.substr (0, sep));
+                    if (local != env.end()) {
+                        require (local->second, bit (Type::kit), n.span);
+                        return var();
+                    }
+                }
+                auto v = resolve_ (n);
+                if (v->declaration && v->declaration == &function_)
+                    error (n.span, "recursive reference to '" + n.text + "'");
+                return var (bit (v->type), v);
+            }
+            case Form::number: {
+                auto p = n.text.find ('_');
+                if (p == n.text.npos)
+                    return var (bit (Type::number));
+                auto unit = n.text.substr (p + 1);
+                if (unit == "Hz")
+                    return var (bit (Type::hz));
+                if (unit == "ms" || unit == "s")
+                    return var (bit (Type::seconds));
+                if (unit == "bars" || unit == "bar")
+                    return var (bit (Type::bars));
+                if (unit == "bpm" || unit == "cps")
+                    return var (bit (unit == "bpm" ? Type::bpm : Type::cps));
+                error (n.span, "unknown unit '" + unit + "'");
+            }
+            case Form::string:
+                return var (bit (Type::string));
+            case Form::rest:
+                return var (bit (Type::rest));
+            case Form::unary: {
+                auto x = expr (n.children.front(), env);
+                require (x, kScalar, n.span);
+                return x;
+            }
+            case Form::binary: {
+                auto a = expr (n.children[0], env), b = expr (n.children[1], env);
+                auto numeric = kScalar | bit (Type::signal);
+                require (a, numeric, n.children[0].span);
+                require (b, numeric, n.children[1].span);
+                if (a->allowed == bit (Type::signal) || b->allowed == bit (Type::signal)) {
+                    require (a, kAudio, n.children[0].span);
+                    require (b, kAudio, n.children[1].span);
+                    return var (bit (Type::signal));
+                }
+                if (n.text == "+" || n.text == "-") {
+                    auto common = a->allowed & b->allowed;
+                    if ((a->allowed & kAudio) && (b->allowed & kAudio))
+                        common |= kAudio;
+                    require (a, common, n.children[0].span);
+                    require (b, common, n.children[1].span);
+                    return var (common);
+                }
+                if (b->allowed == bit (Type::number))
+                    return a;
+                if (n.text == "*" && a->allowed == bit (Type::number))
+                    return b;
+                return var (numeric);
+            }
+            case Form::list:
+            case Form::subdivision: {
+                for (auto& ch : n.children) {
+                    auto cell = expr (ch, env);
+                    // instruments with default arguments may be used directly in a cell.
+                    require (
+                        cell,
+                        kSound | bit (Type::rest) | bit (Type::subdivision) | bit (Type::function) |
+                            (n.form == Form::list ? bit (Type::pattern) : 0),
+                        ch.span
+                    );
+                }
+                return var (bit (n.form == Form::list ? Type::pattern : Type::subdivision));
+            }
+            case Form::array:
+                children();
+                return var (bit (Type::array));
+            case Form::tuple:
+                children();
+                return var (bit (Type::tuple));
+            case Form::keypoints:
+                children();
+                return var (bit (Type::curve));
+            case Form::index: {
+                auto a = expr (n.children[0], env);
+                require (a, bit (Type::array), n.children[0].span);
+                require (expr (n.children[1], env), bit (Type::number), n.children[1].span);
+                return var();
+            }
+            case Form::with: {
+                auto ref = n;
+                ref.form = Form::name;
+                auto kit = expr (ref, env);
+                require (kit, bit (Type::kit), n.span);
+                if (!kit->known)
+                    return var();
+                auto local = env;
+                for (auto& [name, v] : kit->known->fields)
+                    local[name] = var (bit (v->type), v);
+                return body (n.children.front(), local);
+            }
+            case Form::call:
+            case Form::construct:
+                return apply (n, env);
+            default:
+                return var();
+        }
+    }
+    Var
+    apply (const Node& n, Locals& env) {
+        auto base  = expr (n.children[0], env);
+        auto known = base->known;
+        auto name  = known ? known->name : "";
+        auto decl  = known ? known->declaration : nullptr;
+        auto local = env;
+        for (size_t i = 1; i < n.children.size(); ++i) {
+            auto& a     = n.children[i];
+            bool  field = a.form == Form::field;
+            auto& x     = field ? a.children[0] : a;
+            auto  key   = field ? a.text : "";
+            if (x.form == Form::list &&
+                (key == "effects" || key == "parallel" || key == "sequential")) {
+                for (auto& item : x.children)
+                    require (
+                        expr (item, local),
+                        key == "effects" ? bit (Type::effect) : kMusic | bit (Type::function),
+                        item.span
+                    );
+                continue;
+            }
+            auto arg = expr (x, local);
+            if (name == "kit") {
+                local[key] = arg;
+                continue;
+            }
+            if (key == "length" || key == "stretch" || key == "duration")
+                require (arg, kTime, x.span);
+            if (name == "sine")
+                require (arg, bit (Type::hz), x.span);
+            if (name == "perc")
+                require (arg, bit (Type::seconds), x.span);
+            if (name == "midi")
+                require (arg, bit (Type::number), x.span);
+            if (name == "sample" && (key.empty() || key == "path"))
+                require (arg, bit (Type::string), x.span);
+            if (name == "delayed")
+                require (
+                    arg,
+                    key == "delay" || (key.empty() && i == 2) ? bit (Type::seconds) :
+                                                                bit (Type::signal),
+                    x.span
+                );
+            if (decl) {
+                auto index = i - 1 + (decl->form == Form::effect);
+                for (size_t j = 0; j + 1 < decl->children.size(); ++j) {
+                    auto& p = decl->children[j];
+                    if (field ? p.text != key : j != index)
+                        continue;
+                    for (auto& part : p.children)
+                        if (part.form == Form::name)
+                            require (arg, annotation (part), x.span);
+                }
+            }
+        }
+        if (decl)
+            return var (
+                decl->form == Form::function ?
+                    kAll :
+                    bit (decl->form == Form::effect ? Type::effect : Type::voice)
+            );
+        if (name == "sine" || name == "perc" || name == "delayed")
+            return var (bit (Type::signal));
+        if (name == "midi")
+            return var (bit (Type::hz));
+        if (name == "clip")
+            return var (bit (Type::clip));
+        if (name == "sample")
+            return var (bit (Type::sample));
+        if (name == "seq")
+            return var (bit (Type::sequence));
+        if (name == "kit")
+            return var (bit (Type::kit));
+        if (known && (known->type == Type::shape || name == "bezier"))
+            return var (bit (Type::shape));
+        if (n.form == Form::construct) {
+            require (base, kMusic | bit (Type::effect) | bit (Type::function), n.children[0].span);
+            return base;
+        }
+        require (base, bit (Type::function) | bit (Type::builtin), n.children[0].span);
+        return var();
+    }
+    Var
+    body (const Node& b, Locals& env) {
+        for (auto& n : b.children) {
+            if (n.form == Form::ret)
+                return expr (n.children[0], env);
+            if (n.form == Form::assignment) {
+                auto v      = expr (n.children[0], env);
+                env[n.text] = v;
+            } else if (n.form == Form::play)
+                error (n.span, "play is only allowed at top level");
+            else
+                env[n.text] = var();
+        }
+        error (b.span, "missing ret in value block");
+    }
+
+public:
+    Checker (const Node& f, const ResolveName& r) : resolve_ (r), function_ (f) {}
+    void
+    run () {
+        Locals env;
+        for (size_t i = 0; i + 1 < function_.children.size(); ++i) {
+            auto& p = function_.children[i];
+            auto  x = var();
+            if (i == 0 && function_.form == Form::effect)
+                require (x, bit (Type::signal), p.span);
+            for (auto& ch : p.children) {
+                if (ch.form == Form::field)
+                    require (x, expr (ch.children[0], env)->allowed, ch.span);
+                else
+                    require (x, annotation (ch), ch.span);
+            }
+            env[p.text] = x;
+        }
+        auto result = body (function_.children.back(), env);
+        if (function_.form != Form::function)
+            require (result, kAudio, function_.children.back().span);
+    }
+};
+}  // namespace
+void
+check_function (const Node& n, const ResolveName& resolve) {
+    Checker (n, resolve).run();
+}
+}  // namespace sona::lang

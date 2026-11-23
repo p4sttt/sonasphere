@@ -1,0 +1,20 @@
+tempo = 120_bpm
+meter = 4/4
+grid = cells
+
+step = _step
+linear = _linear
+fadein = _fadein { power = 2 }
+fadeout = _fadeout { power = 2 }
+
+instrument tone(freq = 440_Hz) {
+    ret sine(freq) * perc(5_ms, 180_ms) * 0.25
+}
+
+effect echo(input, delay = 250_ms, wet = 0.5) {
+    ret input + delayed(input, delay) * wet
+}
+
+fn double_hit(sound: Sound) {
+    ret sub { sound, sound }
+}

@@ -48,6 +48,10 @@ public:
         options_ (std::move (options)), scene_ (std::move (scene)), mode_ (mode) {}
     // reset_range requires a dedicated number and explicitly replaces its resources.
     Result<void> prepare ();
+    Result<void> run_group (std::int64_t time, bool running);
+    Result<void> finish_at (std::int64_t time);
+    Result<bool> finished ();
+    Result<void> close ();
     void
     disconnect () {
         if (client_) {

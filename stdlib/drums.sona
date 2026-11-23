@@ -1,0 +1,15 @@
+instrument kick(freq = 65_Hz) {
+    ret sine(freq) * perc(2_ms, 140_ms) * 0.6
+}
+
+instrument rim(freq = 750_Hz) {
+    ret sine(freq) * perc(1_ms, 28_ms) * 0.3
+}
+
+studio = kit {
+    deep_kick = kick { 55_Hz },
+    dry_kick = kick { 85_Hz, length = 80_ms },
+    kicks = array [deep_kick, dry_kick],
+    bd = kicks[0],
+    tick = rim {}
+}

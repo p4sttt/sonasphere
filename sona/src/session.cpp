@@ -109,6 +109,52 @@ Session::attach (bool same_server) {
 }
 
 Result<void>
+Session::run_group (std::int64_t time, bool running) {
+    if (!root_ || !client())
+        return std::unexpected ("session has no private root");
+    auto sent = client_->send ({ time, { proto::NodeRun{ root_, running } } });
+    if (!sent)
+        return std::unexpected (sent.error());
+    return {};
+}
+Result<void>
+Session::finish_at (std::int64_t time) {
+    if (!client() || !root_)
+        return std::unexpected ("session has no private group");
+    auto sent = client_->send ({ time, { proto::NodeFree{ { root_ } } } });
+    if (!sent)
+        return std::unexpected (sent.error());
+    return {};
+}
+Result<bool>
+Session::finished () {
+    if (!client())
+        return std::unexpected ("session is disconnected");
+    if (auto ok = client_->poll_events(); !ok)
+        return std::unexpected (ok.error());
+    if (!client_->active (root_)) {
+        root_ = proto::kRootGroup;
+        return true;
+    }
+    for (auto& event : client_->take_events()) {
+        if (event.missed)
+            return std::unexpected ("lost scene retirement notification");
+        if (auto late = std::get_if<proto::Late> (&event.data); late && late->dropped)
+            return std::unexpected ("late scene retirement");
+        if (auto e = std::get_if<proto::ErrorEvent> (&event.data))
+            return std::unexpected (e->message);
+    }
+    return false;
+}
+Result<void>
+Session::close () {
+    if (!client())
+        return std::unexpected ("session is disconnected");
+    auto ok = release_partial();
+    disconnect();
+    return ok;
+}
+Result<void>
 Session::release_partial () {
     if (root_) {
         if (auto r = client_->send ({ 0, { proto::NodeFree{ { root_ } } } }); !r) {
