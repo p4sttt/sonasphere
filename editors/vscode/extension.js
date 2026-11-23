@@ -1,5 +1,5 @@
 const vscode = require('vscode');
-const { formatPatterns } = require('./pattern_format');
+const { formatDocument } = require('./pattern_format');
 
 let client;
 
@@ -19,7 +19,7 @@ function activate(context) {
     const selector = [{ scheme: 'file', language: 'sona' }, { scheme: 'untitled', language: 'sona' }];
     function edits(doc, options, range) {
         const lastLine = range && range.end.line - (range.end.character === 0 ? 1 : 0);
-        return formatPatterns(doc.getText(), options.tabSize, range?.start.line, lastLine)
+        return formatDocument(doc.getText(), options.tabSize, range?.start.line, lastLine)
             .map(edit => vscode.TextEdit.replace(doc.lineAt(edit.line).range, edit.text));
     }
     context.subscriptions.push(
@@ -34,7 +34,7 @@ function activate(context) {
             const changes = edits(editor.document, editor.options);
             for (const change of changes) builder.replace(change.range, change.newText);
             if (!changes.length) {
-                const message = vscode.l10n.t('Sona found no adjacent tracks of equal length that need alignment.');
+                const message = vscode.l10n.t('This Sona document is already formatted.');
                 vscode.window.setStatusBarMessage(message, 4000);
             }
         })

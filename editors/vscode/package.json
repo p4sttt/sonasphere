@@ -2,11 +2,12 @@
   "name": "sona",
   "displayName": "Sonasphere",
   "description": "%extension.description%",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "sonasphere",
   "license": "GPL-2.0-only",
   "engines": { "vscode": "^1.82.0" },
   "l10n": "./l10n",
+  "scripts": { "test": "node --test test/*.test.js" },
   "main": "./extension.js",
   "categories": ["Programming Languages"],
   "capabilities": {
