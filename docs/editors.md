@@ -34,7 +34,7 @@ source ~/.vim/sona.vim
 cd editors/vscode
 npm ci
 npx --yes @vscode/vsce@3.6.2 package --allow-missing-repository --follow-symlinks
-code --install-extension ./sona-0.1.5.vsix
+code --install-extension ./sona-0.1.6.vsix
 cd ../..
 code examples/beat.sona
 ```
