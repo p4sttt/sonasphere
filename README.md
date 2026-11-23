@@ -27,6 +27,7 @@ DSP-графы и точное исполнение команд. Их связ�
 - [x] Язык sona и интерактивный REPL. Голоса, сэмплы, киты, клипы и эффекты с автоматизацией можно менять во время игры;
 - [x] Редактирование UTF-8 в терминале и история команд, включая многострочные определения. [Клавиши REPL](sona/README.md#клавиши-repl);
 - [x] Два барабанных кита с общими именами ударов, дисторшн, эхо и короткая реверберация. [Пример брейккора](examples/breakcore.sona);
+- [x] Синхронизация внешней драм-машины или DAW по MIDI Clock во время игры. [Подключение и команды транспорта](sona/README.md#midi-clock).
 - [x] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций;
 - [x] Установка CLI и стандартной библиотеки из исходного архива Meson на macOS и Linux.
 
@@ -119,6 +120,7 @@ build/sona/sona --render build/first.wav examples/first.sona
 | Зависимость | Опция | По умолчанию | Назначение |
 |-------------|-------|--------------|------------|
 | libsndfile | `sndfile` | `enabled` | Загрузка аудиофайлов через `buf.load` |
+| CoreMIDI (macOS SDK) или alsa-lib (Linux) | `midi` | `auto` | MIDI Clock на выбранный выход из живой сессии sona |
 | GoogleTest | `tests` | `auto` | Тесты, если библиотека найдена |
 | alsa-lib | `alsa` | `auto` | Вывод на устройство PCM `default` в Linux |
 | AudioToolbox (в составе macOS SDK) | `coreaudio` | `auto` | Вывод через системное устройство macOS |
@@ -134,7 +136,7 @@ meson test -C build --print-errorlogs
 Без GoogleTest, libsndfile и ALSA можно собрать движок и рендерер так:
 
 ```bash
-meson setup build-minimal -Dtests=disabled -Dsndfile=disabled -Dalsa=disabled
+meson setup build-minimal -Dtests=disabled -Dsndfile=disabled -Dalsa=disabled -Dmidi=disabled
 meson compile -C build-minimal
 ```
 
