@@ -33,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++-14 meson ninja-build pkg-config \
-            libgtest-dev libasound2-dev libsndfile1-dev
+            libgtest-dev libedit-dev libasound2-dev libsndfile1-dev
 
       - name: install macos dependencies
         if: runner.os == 'macOS'
