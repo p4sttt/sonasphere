@@ -1,5 +1,8 @@
 #include "midi_clock.hpp"
 #include <cmath>
+#ifdef __APPLE__
+    #include <pthread/qos.h>
+#endif
 
 namespace sona::lang
 {
@@ -77,64 +80,70 @@ MidiClock::take_error () {
 }
 Tick
 MidiClock::advance (Tick now) {
-    // a gap ends transport even if the sender woke after both boundaries.
-    if (current_ && current_->end <= now && (!pending_ || current_->end < pending_->origin)) {
-        if (running_ && !send (MidiMessage::stop))
-            return INT64_MAX;
-        running_ = false;
-        current_.reset();
-    }
-    if (pending_ && pending_->origin <= now) {
+    // process due events in timestamp order. the outgoing interval is half-open:
+    // a pulse exactly at the handover belongs to the new version.
+    unsigned sent = 0;
+    for (;;) {
+        Tick change = pending_ ? pending_->origin : INT64_MAX;
         if (current_) {
-            const auto  local = pending_->origin - current_->origin;
-            const auto& grid  = current_->song->pulses;
-            pending_->phase   = current_->phase + grid.position_at (local);
-            // both sides use the same rounded nanosecond at a pulse-aligned join.
-            auto whole = std::round (pending_->phase);
-            if (grid.time_at (whole - current_->phase) == local)
+            auto&       run      = *current_;
+            auto        boundary = std::min (run.end, change);
+            const auto& grid     = run.song->pulses;
+            auto        due = absolute_time (run.origin, grid.time_at (next_pulse_ - run.phase));
+            if (due < boundary) {
+                if (due > now)
+                    return due;
+                // a suspended process cannot reconstruct live timing. stop the receiver
+                // instead of flooding the port or silently losing its song position.
+                if (++sent > 8 || now - due > 150000000 ||
+                    absolute_time (run.origin, grid.time_at (next_pulse_ + 1 - run.phase)) <= due) {
+                    silence();
+                    output_.reset();
+                    if (!error_)
+                        error_ = "MIDI Clock deadline missed; MIDI Clock disabled for this session";
+                    return INT64_MAX;
+                }
+                if (!send (MidiMessage::clock))
+                    return INT64_MAX;
+                ++next_pulse_;
+                continue;
+            }
+            if (boundary > now)
+                return boundary;
+            if (run.end < change) {
+                if (running_ && !send (MidiMessage::stop))
+                    return INT64_MAX;
+                running_ = false;
+                current_.reset();
+                continue;
+            }
+            auto local      = change - run.origin;
+            pending_->phase = run.phase + grid.position_at (local);
+            auto whole      = std::round (pending_->phase);
+            if (whole >= run.phase && grid.time_at (whole - run.phase) == local)
                 pending_->phase = whole;
         }
+        if (!pending_ || change > now)
+            return change;
         current_    = std::exchange (pending_, {});
         next_pulse_ = std::ceil (current_->phase);
-    }
-    auto boundary = pending_ ? pending_->origin : INT64_MAX;
-    if (!current_)
-        return boundary;
-    auto& run = *current_;
-    boundary  = std::min (boundary, run.end);
-    if (now < run.end) {
-        if (!running_) {
+        if (!running_ && current_->end > change) {
             if (!send (MidiMessage::start))
                 return INT64_MAX;
             running_ = true;
         }
-        const auto& grid     = run.song->pulses;
-        auto        deadline = [&] {
-            return absolute_time (run.origin, grid.time_at (next_pulse_ - run.phase));
-        };
-        auto due = deadline();
-        if (due <= now) {
-            // after a stalled process, resume on the grid without a burst of stale clocks.
-            next_pulse_ = std::max (
-                next_pulse_,
-                std::floor (run.phase + grid.position_at (now - run.origin))
-            );
-            if (deadline() <= now) {
-                if (!send (MidiMessage::clock))
-                    return INT64_MAX;
-                ++next_pulse_;
-            }
-            due = deadline();
-        }
-        return std::min (due, boundary);
     }
-    return boundary;
 }
 void
 MidiClock::loop () {
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     std::unique_lock lock (mutex_);
     while (!exiting_) {
         auto due = advance (monotonic_ns());
+        if (!output_)
+            break;
         if (due == INT64_MAX)
             wake_.wait (lock);
         else

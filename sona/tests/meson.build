@@ -1,4 +1,4 @@
-foreach name : ['client_wire', 'musical_clock', 'language', 'live_session', 'live_language', 'file_modes', 'repl_input']
+foreach name : ['client_wire', 'musical_clock', 'midi_clock', 'language', 'live_session', 'live_language', 'file_modes', 'repl_input']
   test(
     name,
     executable(name, name + '.cpp', dependencies: [sona_dep, gtest_dep]),
@@ -18,3 +18,12 @@ test(
   'lsp', find_program('python3'), args: [files('lsp.py'), sona_lsp],
   suite: 'sona',
 )
+
+if midi_deps.length() > 0
+  midi_receiver = executable('midi_receiver', 'midi_receiver.cpp', dependencies: midi_deps)
+  test(
+    'midi_output', find_program('python3'),
+    args: [files('midi_output.py'), sona_cli, daemon, midi_receiver],
+    suite: 'sona', is_parallel: false,
+  )
+endif
