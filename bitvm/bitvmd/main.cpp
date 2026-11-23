@@ -5,6 +5,9 @@
 #include <system_error>
 #include "bitvm/backend.hpp"
 #include "server.hpp"
+#ifdef BITVM_HAVE_JACK
+    #include "jack_playback.hpp"
+#endif
 
 namespace
 {
@@ -18,6 +21,7 @@ int
 run (int argc, char** argv) {
     bitvm::EngineConfig config;
     std::string         name, output;
+    std::string_view    backend_name;
     bool                cleanup = false, trace = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg   = argv[i];
@@ -36,6 +40,11 @@ run (int argc, char** argv) {
         };
         if (arg == "--name") {
             name = value();
+        } else if (arg == "--backend") {
+            backend_name = value();
+            if (backend_name != "native" && backend_name != "jack") {
+                throw std::invalid_argument ("unknown audio backend " + std::string (backend_name));
+            }
         } else if (arg == "--output") {
             output = value();
         } else if (arg == "--late-tolerance-ns") {
@@ -49,13 +58,22 @@ run (int argc, char** argv) {
         } else if (arg == "--trace") {
             trace = true;
         } else if (arg == "--help") {
-            std::cout << "bitvmd [--name NAME] [--output WAV] [--free-on-disconnect] [--trace] "
+            std::cout << "bitvmd [--name NAME] [--backend native|jack | --output WAV] "
+                         "[--free-on-disconnect] [--trace] "
                          "[--late-tolerance-ns NS] [--buffer-bytes BYTES] [--effect-bytes BYTES]\n";
             return 0;
         } else {
             throw std::invalid_argument ("unknown option " + std::string (arg));
         }
     }
+    if (!output.empty() && !backend_name.empty()) {
+        throw std::invalid_argument ("choose either --backend or --output");
+    }
+#ifndef BITVM_HAVE_JACK
+    if (backend_name == "jack") {
+        throw std::invalid_argument ("JACK support is disabled (build with -Djack=enabled)");
+    }
+#endif
     auto path = bitvm::proto::socket_path (name);
     if (!path) {
         throw std::runtime_error (path.error().detail);
@@ -83,6 +101,12 @@ run (int argc, char** argv) {
             }
         }
     } socket_cleanup{ *path, bound };
+#ifdef BITVM_HAVE_JACK
+    if (backend_name == "jack") {
+        bitvm::serve_jack (*listener, config, name, cleanup, trace, stopping);
+        return 0;
+    }
+#endif
     bitvm::Engine                        engine (config);
     std::unique_ptr<bitvm::AudioBackend> backend;
     if (output.empty()) {

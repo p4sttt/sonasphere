@@ -15,14 +15,47 @@ monotonic_ns () noexcept {
     return static_cast<std::int64_t> (ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
+PlaybackStatus::PlaybackStatus (const EngineConfig& config) :
+    rate_ (config.sample_rate),
+    block_size_ (config.block_size),
+    loads_ ((rate_ + block_size_ - 1) / block_size_) {}
+
+void
+PlaybackStatus::record_load (std::uint32_t frames, std::int64_t elapsed_ns) noexcept {
+    if (frames == 0) {
+        return;
+    }
+    const auto load =
+        static_cast<float> (static_cast<double> (elapsed_ns) * rate_ / (1e9 * frames));
+    // weight variable callback periods by frames in the rolling one-second window.
+    while (frames > 0) {
+        const auto take = std::min (frames, block_size_ - partial_frames_);
+        partial_sum_ += static_cast<double> (load) * take;
+        partial_frames_ += take;
+        frames -= take;
+        if (partial_frames_ == block_size_) {
+            const auto block_load = static_cast<float> (partial_sum_ / block_size_);
+            sum_ += static_cast<double> (block_load) - static_cast<double> (loads_[cursor_]);
+            loads_[cursor_] = block_load;
+            cursor_         = (cursor_ + 1) % loads_.size();
+            count_          = std::min (count_ + 1, loads_.size());
+            partial_sum_    = 0;
+            partial_frames_ = 0;
+        }
+    }
+    if (count_ != 0) {
+        average_.store (static_cast<float> (sum_ / count_), std::memory_order_relaxed);
+    }
+    float peak = peak_.load (std::memory_order_relaxed);
+    while (load > peak && !peak_.compare_exchange_strong (peak, load, std::memory_order_relaxed)) {}
+}
+
 Playback::Playback (Engine& engine, std::unique_ptr<AudioBackend> output, bool paced) :
+    PlaybackStatus (engine.config()),
     engine_ (engine),
     output_ (std::move (output)),
     paced_ (paced),
-    block_ (std::size_t{ engine.config().block_size } * engine.config().out_channels),
-    loads_ (
-        (engine.config().sample_rate + engine.config().block_size - 1) / engine.config().block_size
-    ) {
+    block_ (std::size_t{ engine.config().block_size } * engine.config().out_channels) {
     engine_.start_live (monotonic_ns());
     driver_ = std::jthread ([this] (std::stop_token stop) {
         drive (stop);
@@ -103,10 +136,6 @@ Playback::render () {
     pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
     const auto& config = engine_.config();
-    const auto  period = static_cast<double> (config.block_size) * 1e9 / config.sample_rate;
-    const auto  window = loads_.size();
-    std::size_t cursor = 0, count = 0;
-    double      sum = 0;
     while (true) {
         requested_.acquire();
         if (finished_) {
@@ -115,20 +144,12 @@ Playback::render () {
         const auto begin = monotonic_ns();
         engine_.observe_presentation (presentation_, discontinuity_);
         engine_.process (block_, config.block_size);
-        const auto load = static_cast<float> ((monotonic_ns() - begin) / period);
-        sum += static_cast<double> (load) - static_cast<double> (loads_[cursor]);
-        loads_[cursor] = load;
-        cursor         = (cursor + 1) % window;
-        count          = std::min (count + 1, window);
-        average_.store (static_cast<float> (sum / count), std::memory_order_relaxed);
-        float peak = peak_.load (std::memory_order_relaxed);
-        while (load > peak &&
-               !peak_.compare_exchange_strong (peak, load, std::memory_order_relaxed)) {}
+        record_load (config.block_size, monotonic_ns() - begin);
         rendered_.release();
     }
 }
 void
-Playback::update_status (proto::StatusInfo& info) {
+PlaybackStatus::update_status (proto::StatusInfo& info) {
     info.now_ns   = monotonic_ns();
     info.cpu_avg  = average_.load();
     info.cpu_peak = peak_.exchange (0);
