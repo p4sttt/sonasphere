@@ -47,7 +47,7 @@ bitvm_dep = declare_dependency(
 live_sources = files('bitvmd/server.cpp', 'bitvmd/playback.cpp', 'bitvmd/read_poller.cpp')
 daemon = executable('bitvmd', 'bitvmd/main.cpp', live_sources, dependencies: bitvm_dep, install: true)
 
-ctl = executable('bitvmctl', 'tools/ctl.cpp', dependencies: [bitvm_proto_dep, threads_dep], install: true)
+ctl = executable('bitvmctl', 'tools/ctl.cpp', 'tools/monitor.cpp', dependencies: [bitvm_proto_dep, threads_dep], install: true)
 
 renderer = executable('bitvm-render', 'tools/render.cpp', dependencies: bitvm_dep, install: true)
 

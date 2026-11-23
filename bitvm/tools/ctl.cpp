@@ -1,8 +1,8 @@
-#include "bitvm/proto/catalog.hpp"
-#include "bitvm/proto/codec.hpp"
 #include "bitvm/proto/text.hpp"
-#include "bitvm/proto/transport.hpp"
 #include "bitvm/proto/validate.hpp"
+
+#include "ctl_wire.hpp"
+#include "monitor.hpp"
 
 #include <sys/socket.h>
 #include <time.h>
@@ -39,22 +39,12 @@ read_text (const fs::path& path) {
 class Client {
 public:
     Client (Fd fd, std::uint8_t requested) : fd_ (std::move (fd)) {
-        Hello hello;
-        hello.catalog_hash     = catalog_hash();
-        hello.name             = "bitvmctl";
-        hello.requested_client = requested;
-        hello.events           = kEventMask;
-        send ({ ctx_.next_seq++, hello });
-        auto  message = receive();
-        auto* w       = std::get_if<Welcome> (&message.body);
-        if (message.seq != 1 || !w || w->major != kVersionMajor || w->minor != kVersionMinor ||
-            w->catalog_hash != hello.catalog_hash || !w->client_id ||
-            w->id_base != (std::uint32_t{ w->client_id } << 24) || w->id_count != kClientIdSize) {
-            throw std::runtime_error ("server refused or returned an incompatible handshake");
-        }
-        base_            = w->id_base;
-        latency_ns_      = w->output_latency_ns;
-        ctx_.param_names = [this] (std::uint32_t def) -> const std::vector<std::string>* {
+        send ({ ctx_.next_seq++, bitvm::ctl::hello (requested, kEventMask) });
+        auto        message = receive();
+        const auto& w       = bitvm::ctl::welcome (message, 1);
+        base_               = w.id_base;
+        latency_ns_         = w.output_latency_ns;
+        ctx_.param_names    = [this] (std::uint32_t def) -> const std::vector<std::string>* {
             auto i = names_.find (def);
             return i == names_.end() ? nullptr : &i->second;
         };
@@ -78,13 +68,7 @@ public:
                 }
             }
         }
-        auto bytes = encode (message);
-        if (!bytes) {
-            throw std::runtime_error (std::string (bytes.error().detail));
-        }
-        if (auto ok = send_message (fd_.get(), *bytes); !ok) {
-            throw std::runtime_error (ok.error().detail);
-        }
+        bitvm::ctl::send (fd_.get(), message);
     }
     Message
     receive () {
@@ -247,8 +231,9 @@ run (int argc, char** argv) {
     for (; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--help") {
-            std::cout << "bitvmctl [--name NAME] [--client ID] status|tree|reset|watch|play "
-                         "GRAPH|send MESSAGE|run (FILE|-)\n";
+            std::cout
+                << "bitvmctl [--name NAME] [--client ID] status|tree|reset|watch|monitor|play "
+                   "GRAPH|send MESSAGE|run (FILE|-)\n";
             return 0;
         }
         if (arg == "--name" && i + 1 < argc) {
@@ -284,6 +269,13 @@ run (int argc, char** argv) {
         if (setsockopt (fd->get(), SOL_SOCKET, opt, &timeout, sizeof (timeout)) != 0) {
             throw std::system_error (errno, std::generic_category(), "socket timeout");
         }
+    }
+    if (cmd == "monitor") {
+        if (id != 0) {
+            throw std::invalid_argument ("monitor uses an automatically assigned client number");
+        }
+        bitvm::ctl::monitor (fd->get(), name);
+        return 0;
     }
     const int socket = fd->get();
     Client    client (std::move (*fd), static_cast<std::uint8_t> (id));
