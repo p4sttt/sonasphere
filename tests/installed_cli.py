@@ -41,6 +41,15 @@ def check_install(prefix, work):
     def run(*args, **kwargs):
         return subprocess.run(args, cwd=work, env=env, check=True, timeout=20, **kwargs)
 
+    # plain stdin preserves unicode, continuation and the last command at eof.
+    piped = run("sona", input="notes = [\nmissing\n]\n:конец", capture_output=True, text=True)
+    if piped.stdout or piped.stderr.count("error:") != 2 or not all(
+        fragment in piped.stderr for fragment in ("unknown name 'missing'", "<repl>:2:1", "unknown command ':конец'")
+    ):
+        raise RuntimeError(f"unexpected pipe output: {piped.stdout!r} {piped.stderr!r}")
+    incomplete = run("sona", input="notes = [\n", capture_output=True, text=True)
+    if incomplete.stdout or "error:" not in incomplete.stderr:
+        raise RuntimeError(f"incomplete command at eof: {incomplete}")
     run("sona", "--render", "offline.wav", "beat.sona")
     check_wave(work / "offline.wav", expected_frames=24000)
 

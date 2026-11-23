@@ -1,40 +1,20 @@
-#include <poll.h>
 #include <sys/stat.h>
-#include <termios.h>
 #include <unistd.h>
 #include <cerrno>
 #include <csignal>
 #include <filesystem>
 #include <iostream>
 #include <thread>
+#include "input.hpp"
 #include "sona/files.hpp"
 
 namespace
 {
-volatile std::sig_atomic_t interrupted = 0;
+using sona::interrupted;
 void
 interrupt (int) {
     interrupted = 1;
 }
-class Terminal {
-    termios original_{};
-
-public:
-    bool interactive = false;
-    Terminal () {
-        if (isatty (STDIN_FILENO) && tcgetattr (STDIN_FILENO, &original_) == 0) {
-            auto mode = original_;
-            mode.c_lflag &= ~(ICANON | ECHO);
-            mode.c_cc[VMIN]  = 1;
-            mode.c_cc[VTIME] = 0;
-            interactive      = tcsetattr (STDIN_FILENO, TCSANOW, &mode) == 0;
-        }
-    }
-    ~Terminal () {
-        if (interactive)
-            tcsetattr (STDIN_FILENO, TCSANOW, &original_);
-    }
-};
 namespace fs = std::filesystem;
 using namespace sona::lang;
 
@@ -183,89 +163,41 @@ main (int argc, char** argv) {
         sigaction (SIGTERM, &action, nullptr);
         return perform (player, editor, *file, watch);
     }
-    Terminal    terminal;
-    std::string input, line;
-    auto        prompt = [&] {
-        if (terminal.interactive)
-            std::cout << (input.empty() ? "sona> " : "....> ") << std::flush;
-    };
-    auto submit = [&] (bool eof = false) {
-        if (input.empty() && line.starts_with (':')) {
-            meta (line, editor, player);
-            line.clear();
-            return;
-        }
-        input += line;
-        input += '\n';
-        line.clear();
-        auto parsed = sona::lang::parse ({ "<repl>", input });
-        if (parsed.incomplete && !eof)
-            return;
-        report (editor.apply (parsed), &player);
-        input.clear();
-    };
-    prompt();
-    for (;;) {
-        for (auto& err : player.take_errors())
-            std::cerr << "error: " << err << '\n';
-        if (interrupted) {
-            interrupted = 0;
-            if (input.empty() && line.empty())
-                player.abort();
-            input.clear();
-            line.clear();
-            if (terminal.interactive)
-                std::cout << "^C\n";
-            prompt();
-        }
-        pollfd fd{ STDIN_FILENO, POLLIN, 0 };
-        auto   ready = poll (&fd, 1, 50);
-        if (ready < 0) {
-            if (errno == EINTR)
-                continue;
-            return 1;
-        }
-        if (!ready)
-            continue;
-        char data[1024];
-        auto count = read (STDIN_FILENO, data, sizeof (data));
-        if (count < 0) {
-            if (errno == EINTR)
-                continue;
-            return 1;
-        }
-        if (!count) {
-            if (!input.empty() || !line.empty())
-                submit (true);
-            break;
-        }
-        for (ssize_t i = 0; i < count; ++i) {
-            auto c = data[i];
-            if (c == '\n') {
-                if (terminal.interactive)
-                    std::cout << '\n';
-                submit();
-                prompt();
-                continue;
-            }
-            if (terminal.interactive && c == 4) {
-                if (!input.empty() || !line.empty())
-                    submit (true);
+    sona::install_repl_signals();
+    try {
+        sona::ReplInput reader (player);
+        std::string     command;
+        for (;;) {
+            auto [event, line] = reader.read_line (!command.empty());
+            if (event == sona::InputEvent::error)
+                return 1;
+            if (event == sona::InputEvent::terminate)
                 return 0;
-            }
-            if (terminal.interactive && (c == 127 || c == '\b')) {
-                if (!line.empty()) {
-                    size_t j = line.size() - 1;
-                    while (j && (static_cast<unsigned char> (line[j]) & 0xc0) == 0x80)
-                        --j;
-                    line.resize (j);
-                    std::cout << "\b \b" << std::flush;
-                }
+            if (event == sona::InputEvent::cancel) {
+                if (command.empty() && line.empty())
+                    meta (":abort", editor, player);
+                command.clear();
                 continue;
             }
-            line += c;
-            if (terminal.interactive)
-                std::cout.put (c).flush();
+            bool eof = event == sona::InputEvent::eof;
+            if (command.empty() && line.starts_with (':')) {
+                reader.remember (line);
+                meta (line, editor, player);
+            } else if (!eof || !command.empty() || !line.empty()) {
+                command += line;
+                command += '\n';
+                auto parsed = parse ({ "<repl>", command });
+                if (parsed.incomplete && !eof)
+                    continue;
+                reader.remember (command);
+                report (editor.apply (parsed), &player);
+                command.clear();
+            }
+            if (eof)
+                return 0;
         }
+    } catch (const std::exception& error) {
+        std::cerr << "error: " << error.what() << '\n';
+        return 1;
     }
 }

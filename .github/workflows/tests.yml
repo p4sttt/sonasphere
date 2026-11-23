@@ -33,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++-14 meson ninja-build pkg-config \
-            libgtest-dev libjson-c-dev libasound2-dev libsndfile1-dev
+            libgtest-dev libjson-c-dev libedit-dev libasound2-dev libsndfile1-dev
 
       - name: install macos dependencies
         if: runner.os == 'macOS'
@@ -64,3 +64,7 @@ jobs:
           mv "$RUNNER_TEMP/source" "$RUNNER_TEMP/tested-source"
           python3 "$RUNNER_TEMP/tested-source/tests/installed_cli.py" "$RUNNER_TEMP/install"
           python3 "$RUNNER_TEMP/tested-source/sona/tests/lsp.py" "$RUNNER_TEMP/install/bin/sona-lsp"
+          export SONA_TEST_CLI="$RUNNER_TEMP/install/bin/sona"
+          export SONA_TEST_DAEMON="$RUNNER_TEMP/install/bin/bitvmd"
+          "$RUNNER_TEMP/tested-build/sona/tests/repl_input"
+          "$RUNNER_TEMP/tested-build/sona/tests/file_modes" --gtest_filter=LiveSession.WatchPreservesPhaseAndRestartsWithTheEditedIntro

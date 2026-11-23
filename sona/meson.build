@@ -38,7 +38,11 @@ sona_dep = declare_dependency(
   dependencies: bitvm_proto_dep,
 )
 
-sona_cli = executable('sona', 'app/main.cpp', dependencies: sona_dep, install: true)
+sona_cli = executable(
+  'sona', 'app/main.cpp', 'app/input.cpp',
+  dependencies: [sona_dep, dependency('libedit')],
+  install: true,
+)
 
 sona_lsp = executable(
   'sona-lsp', 'lsp/main.cpp', 'lsp/coordinates.cpp', 'lsp/symbols.cpp',

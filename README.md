@@ -25,6 +25,7 @@ DSP-графы и точное исполнение команд. Их связ�
 - [x] [Спецификация языка sona](docs/language.md);
 - [x] [Редактирование в Vim и VS Code](docs/editors.md) с диагностикой, дополнением имён и переходом к определению;
 - [x] Язык sona и интерактивный REPL. Голоса, сэмплы, киты, клипы и эффекты с автоматизацией можно менять во время игры;
+- [x] Редактирование UTF-8 в терминале и история команд, включая многострочные определения. [Клавиши REPL](sona/README.md#клавиши-repl);
 - [x] Исполнение `.sona`, слежение за изменениями файлов, сохранение и загрузка сессий, рендер композиций;
 - [x] Установка CLI и стандартной библиотеки из исходного архива Meson на macOS и Linux.
 
@@ -39,7 +40,7 @@ brew install meson ninja pkgconf json-c libsndfile
 На Ubuntu 24.04:
 
 ```sh
-sudo apt-get install g++-14 meson ninja-build pkg-config libjson-c-dev libasound2-dev libsndfile1-dev
+sudo apt-get install g++-14 meson ninja-build pkg-config libjson-c-dev libedit-dev libasound2-dev libsndfile1-dev
 export CXX=g++-14
 ```
 
@@ -107,7 +108,7 @@ build/sona/sona --render build/first.wav examples/first.sona
 ## Сборка
 
 Нужны компилятор и стандартная библиотека с поддержкой используемых возможностей C++23
-(включая `std::expected`), Meson **1.3.0+**, Ninja, pkg-config и pthreads.
+(включая `std::expected`), Meson **1.3.0+**, Ninja, pkg-config, pthreads, json-c 0.15+ для LSP и libedit для интерактивного CLI. На macOS libedit входит в SDK.
 На Mac сборка проверена с Apple Clang 17 и macOS SDK 26.2.
 Зависимости для полной сборки на Mac можно установить командой
 `brew install meson ninja pkgconf json-c libsndfile googletest`.
