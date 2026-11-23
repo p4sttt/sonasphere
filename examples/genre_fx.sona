@@ -1,0 +1,27 @@
+import drums
+import fx
+
+with drums::trap as glitch {
+    buzz = sd { effects = [fx::glitch_ring { rate = 93_Hz }] }
+    beat = [bd, hh, buzz, hat_roll, bd, sub { -, rim }, buzz, sub { hh, cp, rim, - }]
+}
+
+with drums::tr909 as breaks {
+    ratchet = sd { effects = [fx::break_stutter { gap = 24_ms }] }
+    beat = [bd, sub { -, bd }, sd, oh, sub { bd, bd }, hh, ratchet, snare_rush]
+}
+
+with drums::boom_bap as jungle {
+    ghost = rim { effects = [fx::jungle_dub { gap = 125_ms }] }
+    beat = [bd, sub { -, hh }, sd, ghost, sub { hh, bd }, bd, sd, oh]
+}
+
+with drums::tr808 as space {
+    beat = [bd, -, rim, -, -, oh, -, cp]
+}
+
+a = clip { parallel = [glitch::beat], tempo = 160_bpm, duration = 2_bars }
+b = clip { parallel = [breaks::beat], tempo = 192_bpm, duration = 2_bars }
+c = clip { parallel = [jungle::beat], tempo = 180_bpm, duration = 2_bars }
+d = clip { parallel = [space::beat], tempo = 90_bpm, duration = 1_bar, effects = [fx::ambient_wash {}] }
+play clip { sequential = [a, b, c, d] }

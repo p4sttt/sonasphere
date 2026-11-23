@@ -28,3 +28,21 @@ fn machine(folder: String) {
 
 round = machine("hits/round")
 snap = machine("hits/snap")
+
+fn six_piece(folder: String) {
+    core = machine(folder)
+    ret kit {
+        kick = core::kick, snare = core::snare,
+        closed_hat = core::closed_hat, open_hat = core::open_hat,
+        clap = sample { path_join(folder, "clap.wav") },
+        rim = sample { path_join(folder, "rim.wav") },
+        bd = kick, sd = snare, hh = closed_hat, oh = open_hat, cp = clap,
+        snare_rush = core::snare_rush, hat_roll = core::hat_roll
+    }
+}
+
+tr505 = six_piece("hits/tr505")
+tr808 = six_piece("hits/tr808")
+tr909 = six_piece("hits/tr909")
+boom_bap = six_piece("hits/boom_bap")
+trap = six_piece("hits/trap")

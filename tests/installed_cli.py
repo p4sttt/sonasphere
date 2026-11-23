@@ -35,7 +35,7 @@ def check_wave(path, expected_frames=None):
 def check_install(prefix, work):
     bindir = prefix / "bin"
     examples = Path(__file__).resolve().parents[1] / "examples"
-    for name in ("beat.sona", "breakcore.sona"):
+    for name in ("beat.sona", "breakcore.sona", "drum_banks.sona", "genre_fx.sona"):
         shutil.copyfile(examples / name, work / name)
     env = {"PATH": str(bindir), "XDG_RUNTIME_DIR": str(work)}
 
@@ -62,6 +62,18 @@ def check_install(prefix, work):
     tail = data[240000 * 8:]
     if peak >= 1 or not any(abs(left) > 0.001 for left, _ in struct.iter_unpack("<ff", tail)):
         raise ValueError("expected headroom and an audible breakcore tail")
+
+    # exercise all six pads of every new bank and the four effect graphs after installation.
+    for name, frames in (("drum_banks", 480000), ("genre_fx", 613841)):
+        run("sona", "--render", f"{name}.wav", f"{name}.sona")
+        check_wave(work / f"{name}.wav", expected_frames=frames)
+    audio = (work / "drum_banks.wav").read_bytes()[44:]
+    bar_bytes = 96000 * 8
+    bars = [audio[i:i + bar_bytes] for i in range(0, len(audio), bar_bytes)]
+    if len(set(bars)) != 5:
+        raise ValueError("the five drum banks must produce distinct bars")
+    if any(not 0.05 < max(abs(left) for left, _ in struct.iter_unpack("<ff", bar)) < 1 for bar in bars):
+        raise ValueError("expected an audible bar with headroom in every kit")
 
     # each isolated quarter must sound identical under its long and short names.
     banks = []

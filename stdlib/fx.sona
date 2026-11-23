@@ -10,3 +10,30 @@ effect reverb(input, wet = 0.35) {
     room = scatter + delayed(scatter, 47_ms) * 0.53 + delayed(scatter, 61_ms) * 0.34
     ret input + room * wet
 }
+
+effect glitch_ring(input, rate = 67_Hz, wet = 0.8) {
+    ret input * (1 - wet + wet * sine(rate))
+}
+
+effect break_stutter(input, gap = 32_ms, wet = 0.65) {
+    tap = delayed(input, gap)
+    second = delayed(tap, gap)
+    third = delayed(second, gap)
+    ret input + wet * (tap * 0.76 + second * 0.53 + third * 0.34)
+}
+
+effect jungle_dub(input, gap = 250_ms, wet = 0.55) {
+    first = delayed(input, gap)
+    dark = (first + delayed(first, 0.15_ms)) * 0.5
+    second = delayed(dark, gap)
+    darker = (second + delayed(second, 0.23_ms)) * 0.5
+    ret input + wet * (dark + darker * 0.58 + delayed(darker, gap) * 0.32)
+}
+
+effect ambient_wash(input, wet = 0.55) {
+    early = delayed(input, 37_ms) * 0.54 + delayed(input, 53_ms) * 0.36
+    diffuse = early + delayed(early, 71_ms) * 0.65 - delayed(early, 113_ms) * 0.44
+    cloud = diffuse + delayed(diffuse, 173_ms) * 0.69 + delayed(diffuse, 251_ms) * 0.48
+    tail = cloud + delayed(cloud, 389_ms) * 0.55 + delayed(cloud, 631_ms) * 0.34
+    ret input + wet * (tail + delayed(tail, 907_ms) * 0.23)
+}

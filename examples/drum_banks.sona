@@ -1,0 +1,17 @@
+import drums
+
+tempo = 120_bpm
+
+fn groove(bank: Kit) {
+    ret with bank {
+        low = [bd, -, -, sub { -, bd }, -, bd, -, -]
+        backbeat = [-, -, sd, -, -, rim, cp, -]
+        metal = [hh, hh, hh, oh, hh, sub { hh, hh }, hh, -]
+        ret clip { parallel = [low, backbeat, metal], duration = 1_bar }
+    }
+}
+
+play clip {
+    sequential = [groove(drums::tr505), groove(drums::tr808), groove(drums::tr909),
+                  groove(drums::boom_bap), groove(drums::trap)]
+}
