@@ -45,7 +45,14 @@ bitvm_dep = declare_dependency(
 )
 
 live_sources = files('bitvmd/server.cpp', 'bitvmd/playback.cpp', 'bitvmd/read_poller.cpp')
-daemon = executable('bitvmd', 'bitvmd/main.cpp', live_sources, dependencies: bitvm_dep, install: true)
+jack_dep = dependency('jack', required: get_option('jack'))
+daemon = executable(
+  'bitvmd', 'bitvmd/main.cpp', live_sources,
+  jack_dep.found() ? files('bitvmd/jack_playback.cpp') : [],
+  dependencies: [bitvm_dep, jack_dep],
+  cpp_args: jack_dep.found() ? ['-DBITVM_HAVE_JACK'] : [],
+  install: true,
+)
 
 ctl = executable('bitvmctl', 'tools/ctl.cpp', 'tools/monitor.cpp', dependencies: [bitvm_proto_dep, threads_dep], install: true)
 

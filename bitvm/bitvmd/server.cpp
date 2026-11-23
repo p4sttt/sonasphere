@@ -51,7 +51,13 @@ struct Load {
 
 class Server {
 public:
-    Server (const Fd& listener, Engine& engine, Playback& playback, bool cleanup, bool trace) :
+    Server (
+        const Fd&       listener,
+        Engine&         engine,
+        PlaybackStatus& playback,
+        bool            cleanup,
+        bool            trace
+    ) :
         engine_ (engine), playback_ (playback), cleanup_ (cleanup), trace_ (trace) {
         poller_.watch (listener.get(), nullptr);
     }
@@ -77,7 +83,7 @@ private:
     void                      accept_peer (const Fd& listener);
     ReadPoller                poller_;
     Engine&                   engine_;
-    Playback&                 playback_;
+    PlaybackStatus&           playback_;
     bool                      cleanup_, trace_;
     std::list<Peer>           peers_;
     std::array<Peer*, 256>    owners_{};
@@ -443,7 +449,7 @@ void
 serve (
     const proto::Fd&                  listener,
     Engine&                           engine,
-    Playback&                         playback,
+    PlaybackStatus&                   playback,
     bool                              cleanup,
     bool                              trace,
     const volatile std::sig_atomic_t& stopping
