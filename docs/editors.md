@@ -34,12 +34,28 @@ source ~/.vim/sona.vim
 cd editors/vscode
 npm ci
 npx --yes @vscode/vsce@3.6.2 package --allow-missing-repository --follow-symlinks
-code --install-extension ./sona-0.1.1.vsix
+code --install-extension ./sona-0.1.2.vsix
 cd ../..
 code examples/beat.sona
 ```
 
 Готовый VSIX также устанавливается командой **Extensions: Install from VSIX…**. В правой части строки состояния появится язык **Sona**. В `examples/beat.sona` редактор подсветит, например, команду `play`, величину `2_cps` и имя модуля в `studio::bd`. Цвета задаёт выбранная тема. Если VS Code запущен из Dock и не видит сервер, укажите абсолютный путь из `command -v sona-lsp` в пользовательской настройке `sona.serverPath` и выполните **Developer: Reload Window**. Для дополнения служит команда **Trigger Suggest**, для перехода — **Go to Definition** (F12), для ошибок — панель **Problems**.
+
+### Выравнивание дорожек
+
+В [drum_banks.sona](../examples/drum_banks.sona) вызовите **Format Document** или выделите строки дорожек и вызовите **Format Selection**. Для соседних однострочных паттернов одинаковой длины расширение выровняет пробелами имена, знаки `=` и запятые между ячейками. Вложенный `sub { ... }` займёт один столбец. Пустая строка разделяет группы дорожек.
+
+Чтобы выравнивать дорожки при сохранении, добавьте в настройки VS Code следующий раздел. Размер отступа задаёт `editor.tabSize`.
+
+```json
+"[sona]": {
+    "editor.defaultFormatter": "sonasphere.sona",
+    "editor.formatOnSave": true,
+    "editor.detectIndentation": false,
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4
+}
+```
 
 ## Проверка на композиции
 
