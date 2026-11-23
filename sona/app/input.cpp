@@ -164,6 +164,9 @@ ReplInput::read_line (bool continuation) {
     continuation_ = continuation;
     event_        = InputEvent::line;
     if (edit_) {
+        // enable terminal editing before the prompt can invite input.
+        if (el_set (edit_, EL_PREP_TERM, 1) < 0)
+            return { InputEvent::error, {} };
         int         count = 0;
         const char* line  = el_gets (edit_, &count);
         if (event_ != InputEvent::line) {
