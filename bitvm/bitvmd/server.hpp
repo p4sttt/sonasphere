@@ -8,7 +8,7 @@ namespace bitvm
 void serve (
     const proto::Fd&                  listener,
     Engine&                           engine,
-    Playback&                         playback,
+    PlaybackStatus&                   playback,
     bool                              free_on_disconnect,
     bool                              trace,
     const volatile std::sig_atomic_t& stopping
