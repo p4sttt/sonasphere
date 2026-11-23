@@ -68,3 +68,13 @@ jobs:
           export SONA_TEST_DAEMON="$RUNNER_TEMP/install/bin/bitvmd"
           "$RUNNER_TEMP/tested-build/sona/tests/repl_input"
           "$RUNNER_TEMP/tested-build/sona/tests/file_modes" --gtest_filter=LiveSession.WatchPreservesPhaseAndRestartsWithTheEditedIntro
+
+      - name: record the installed daemon through jack and pipewire
+        if: runner.os == 'Linux'
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libjack-jackd2-dev jackd2 pipewire-bin pipewire-jack
+          meson setup build-jack "$RUNNER_TEMP/tested-source" --prefix="$RUNNER_TEMP/jack" \
+            -Djack=enabled -Dtests=disabled
+          meson install -C build-jack
+          python3 "$RUNNER_TEMP/tested-source/tests/installed_jack.py" "$RUNNER_TEMP/jack"
