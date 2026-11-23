@@ -1,7 +1,6 @@
 #include "sona/files.hpp"
 #include <algorithm>
 #include <fstream>
-#include <map>
 #include <set>
 #include "temp_file.hpp"
 
@@ -65,55 +64,55 @@ save_snapshot (const Snapshot& snapshot, const fs::path& path) {
                 return contains (n.span, span);
             });
         };
-        using Location = std::tuple<const Source*, size_t, size_t>;
-        auto location  = [] (const Span& span) {
-            return Location{ span.source.get(), span.begin, span.end };
-        };
-        // a string can reach constructors in different directories. rewrite the earliest
-        // expression on its path that all consumers can resolve the same way.
-        std::map<Location, std::set<std::string>> uses;
-        std::vector<std::string>                  replacements;
+        std::set<std::tuple<const Source*, size_t, size_t>> edited;
+        std::string                                         join;
         for (const auto& resource : snapshot.resources) {
-            const auto& first = resource.expressions.front();
-            std::string replacement;
-            if (included (resource.owner)) {
-                auto old_dir = fs::absolute (resource.owner.source->path).parent_path();
-                bool keep    = fs::weakly_canonical (directory) == fs::weakly_canonical (old_dir);
-                if (!keep && resource.module && first.source->text[first.begin] != '"')
-                    keep = !fs::exists (directory / resource.target.filename()) &&
-                           fs::weakly_canonical (resource.target.parent_path()) ==
-                               fs::weakly_canonical (library_directory());
-                if (!keep)
-                    replacement = quote_path (
-                        fs::relative (resource.target.parent_path(), directory) /
-                        resource.target.filename()
-                    );
-            }
-            for (const auto& expr : resource.expressions)
-                if (included (expr))
-                    uses[location (expr)].insert (replacement);
-            replacements.push_back (std::move (replacement));
-        }
-        std::set<Location> edited;
-        for (size_t i = 0; i < replacements.size(); ++i) {
-            if (replacements[i].empty())
+            const auto& span = resource.argument;
+            if (!included (span) ||
+                !edited.emplace (span.source.get(), span.begin, span.end).second)
                 continue;
-            const auto& expressions = snapshot.resources[i].expressions;
-            auto        expr = std::ranges::find_if (expressions, [&] (const Span& candidate) {
-                auto found = uses.find (location (candidate));
-                return found != uses.end() && found->second.size() == 1;
-            });
-            if (expr == expressions.end())
-                return std::unexpected (
-                    "cannot relocate a dynamic sample path shared by different source directories"
+            auto old_dir = fs::absolute (span.source->path).parent_path();
+            auto base    = fs::relative (old_dir, directory);
+            if (base == ".")
+                continue;
+            bool quoted = span.source->text[span.begin] == '"';
+            if (resource.module || quoted) {
+                if (resource.module && !quoted && path.filename() != resource.target.filename() &&
+                    !fs::exists (directory / resource.target.filename()) &&
+                    fs::weakly_canonical (resource.target.parent_path()) ==
+                        fs::weakly_canonical (library_directory()))
+                    continue;
+                auto relative = fs::relative (resource.target.parent_path(), directory) /
+                                resource.target.filename();
+                edits.push_back ({ span, quote_path (relative) });
+            } else {
+                // keep the whole expression, including indices and function arguments.
+                if (join.empty()) {
+                    join = "saved_path_join";
+                    while (std::ranges::any_of (snapshot.statements, [&] (const Node& n) {
+                        return n.span.source->text.find (join) != std::string::npos;
+                    }))
+                        join += '_';
+                }
+                edits.push_back (
+                    { { span.source, span.begin, span.begin },
+                      join + "(" + quote_path (base) + ", " }
                 );
-            if (edited.insert (location (*expr)).second)
-                edits.push_back ({ *expr, replacements[i] });
+                edits.push_back ({ { span.source, span.end, span.end }, ")" });
+            }
         }
         TempFile      tmp (directory);
         std::ofstream out (tmp.path(), std::ios::binary);
+        if (!join.empty()) {
+            auto prelude = library_directory() / "prelude.sona";
+            auto module =
+                path.filename() == "prelude.sona" || fs::exists (directory / "prelude.sona") ?
+                    quote_path (fs::relative (prelude, directory)) :
+                    "prelude";
+            out << "import " << module << "::path_join as " << join << '\n';
+        }
         std::ranges::sort (edits, {}, [] (const Edit& e) {
-            return std::pair{ e.span.begin, std::numeric_limits<size_t>::max() - e.span.end };
+            return std::pair{ e.span.begin, e.span.end };
         });
         // associate intervening whitespace and comments with the following declaration.
         // repl edits can retain just a subset of a file's original statements.

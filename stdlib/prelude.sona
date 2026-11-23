@@ -1,6 +1,7 @@
 tempo = 120_bpm
 meter = 4/4
 grid = cells
+path_join = _path_join
 
 step = _step
 linear = _linear

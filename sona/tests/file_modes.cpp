@@ -266,18 +266,32 @@ TEST_F (LiveSession, ReplSavesEnteredSnapshotAndRelocatesModuleAndSamplePaths) {
     fs::create_directory (dst);
     fs::copy_file (getenv ("SONA_TEST_SAMPLE"), src / "hit.wav");
     std::ofstream (src / "kits.sona") << "hit=sample {\"hit.wav\"}\n";
-    std::ofstream (src / "full.sona") << "v=tone {330_Hz}\nfn load(path) {ret sample {path}}\n";
+    // a second, silent wav makes a collapsed index audible in the comparison.
+    auto silent = contents (src / "hit.wav");
+    auto chunk  = silent.find ("data");
+    ASSERT_NE (chunk, std::string::npos);
+    std::fill (silent.begin() + chunk + 8, silent.end(), 0);
+    std::ofstream (src / "quiet.wav", std::ios::binary) << silent;
+    std::ofstream (dst / "hit.wav", std::ios::binary) << silent;
+    std::ofstream (dst / "quiet.wav", std::ios::binary) << contents (src / "hit.wav");
+    std::ofstream (dst / "prelude.sona") << "path_join=0\n";
+    std::ofstream (src / "full.sona") << "v=tone {330_Hz}\nfn load(path) {ret sample "
+                                         "{path}}\npaths=array [\"hit.wav\",\"quiet.wav\"]\n";
     std::ofstream (dst / "kits.sona") << "wrong=0\n";
     std::ofstream (src / "set.sona") << R"(// portable set
 import kits::hit as kit_hit
 import full
+path_join = 1
 file = "hit.wav"
+fn choose(i) {ret sample {full::paths[i]}}
+left = choose(0)
+right = choose(1)
 fn own(path) {ret sample {path}}
 mine = own(file)
 shared_file = full::load(file)
 voice=tone {110_Hz}
 tempo=1_cps
-song=clip {parallel=[[kit_hit,mine,shared_file,full::v,voice]],duration=2_bars}
+song=clip {parallel=[[kit_hit,mine,shared_file,full::v,voice,left,right]],duration=2_bars}
 play song
 )";
     std::ofstream (src / "defs.sona") << "changed=1\n";
@@ -294,7 +308,8 @@ play song
     repl.send ("voice=tone {220_Hz}\nplay song\n");
     cmd ("save", dst / "old.sona");
     ASSERT_TRUE (appears (dst / "old.sona", "110_Hz"));
-    EXPECT_TRUE (contents (dst / "old.sona").starts_with ("// portable set\n"));
+    EXPECT_NE (contents (dst / "old.sona").find ("// portable set\n"), std::string::npos);
+    EXPECT_NE (contents (dst / "old.sona").find ("full::paths[i]"), std::string::npos);
     cmd ("load", src / "bad.sona");
     ASSERT_TRUE (appears (log, "Previous version is still playing."));
     cmd ("load", src / "defs.sona");

@@ -39,17 +39,16 @@ struct Value;
 using V      = std::shared_ptr<const Value>;
 using Fields = std::map<std::string, V>;
 struct Value {
-    Type              type;
-    Span              span;
-    std::string       name;
-    Real              number = 0;
-    std::vector<V>    items;
-    Fields            fields;
-    const Node*       declaration = nullptr;
-    Scope*            scope       = nullptr;
-    V                 constructor{};
-    Fields            arguments{};
-    std::vector<Span> string_origins{};
+    Type           type;
+    Span           span;
+    std::string    name;
+    Real           number = 0;
+    std::vector<V> items;
+    Fields         fields;
+    const Node*    declaration = nullptr;
+    Scope*         scope       = nullptr;
+    V              constructor{};
+    Fields         arguments{};
 };
 V value (
     Type           t,

@@ -75,9 +75,7 @@ struct Composition {
     std::function<std::optional<Tick> (Tick)> drain_end;
 };
 struct ResourceUse {
-    // candidate expressions from the original string literal to its use as a path.
-    std::vector<Span>     expressions;
-    Span                  owner;
+    Span                  argument;
     std::filesystem::path target;
     bool                  module;
 };

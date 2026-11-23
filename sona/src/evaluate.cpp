@@ -210,9 +210,7 @@ class Evaluator {
         if (!explicit_path && !fs::exists (file))
             file = library_directory() / name;
         auto v = load (file, n.span, base_);
-        result_.resources.push_back (
-            { { module.span }, n.span, fs::absolute (file).lexically_normal(), true }
-        );
+        result_.resources.push_back ({ module.span, fs::absolute (file).lexically_normal(), true });
         for (size_t i = 1; i < n.children.size(); ++i)
             v = member (v, n.children[i].text, n.children[i].span);
         return v;
@@ -256,7 +254,10 @@ class Evaluator {
                         return ref.form == Form::import ? module (ref) : lookup (env, ref);
                     },
                     [&] (V path, const Span& arg, const Span& owner) {
-                        sample (path, arg, owner);
+                        if (path)
+                            sample (path, arg, owner);
+                        else
+                            result_.resources.push_back ({ arg, {}, false });
                     }
                 );
             } catch (const Diagnostic& d) {
@@ -592,11 +593,7 @@ class Evaluator {
     V
     sample (V path, const Span& argument, const Span& s) {
         auto file = fs::absolute (s.source->path.parent_path() / path->name).lexically_normal();
-        auto expressions = path->string_origins;
-        if (expressions.empty())
-            expressions.push_back (path->span);
-        expressions.push_back (argument);
-        result_.resources.push_back ({ std::move (expressions), s, file, false });
+        result_.resources.push_back ({ argument, file, false });
         auto sample = value (Type::sample, s, file.string());
         inspect_sample (sample);
         return sample;
@@ -621,6 +618,7 @@ class Evaluator {
             { "perc", { "attack", "release" } },
             { "delayed", { "input", "delay" } },
             { "sample", { "path" } },
+            { "_path_join", { "base", "path" } },
             { "clip", { "parallel", "sequential", "duration", "tempo", "meter" } },
             { "fadein", { "power" } },
             { "fadeout", { "power" } },
@@ -629,7 +627,8 @@ class Evaluator {
         auto it = sigs.find (name);
         if (it == sigs.end())
             error (s, "unknown constructor '" + name + "'");
-        bool function = name == "sine" || name == "midi" || name == "perc" || name == "delayed";
+        bool function = name == "sine" || name == "midi" || name == "perc" || name == "delayed" ||
+                        name == "_path_join";
         if (call != function)
             error (s, function ? "use parentheses for a function" : "use braces for a constructor");
         auto f   = bind (args, it->second, s);
@@ -638,6 +637,12 @@ class Evaluator {
                 error (s, "missing argument '" + key + "'");
             return f.at (key);
         };
+        if (name == "_path_join") {
+            auto base = get ("base"), path = get ("path");
+            expect (base, Type::string, base->span);
+            expect (path, Type::string, path->span);
+            return value (Type::string, s, (fs::path (base->name) / path->name).string());
+        }
         if (name == "midi") {
             auto a = get ("note");
             expect (a, Type::number, a->span);
@@ -766,12 +771,7 @@ class Evaluator {
                 else
                     positive (v);
             } else {
-                auto argument = std::make_shared<Value> (*v);
-                if (v->type == Type::string) {
-                    if (argument->string_origins.empty())
-                        argument->string_origins.push_back (v->span);
-                    argument->string_origins.push_back (x.span);
-                }
+                auto argument  = std::make_shared<Value> (*v);
                 argument->span = x.span;
                 args.emplace_back (key, argument);
             }
@@ -902,8 +902,16 @@ public:
         Span s{ std::make_shared<Source> (Source{ "<stdlib>", "" }), 0, 0 };
         try {
             auto& native = scope (nullptr);
-            for (auto name :
-                 { "sine", "perc", "delayed", "midi", "seq", "kit", "sample", "clip", "bezier" })
+            for (auto name : { "sine",
+                               "perc",
+                               "delayed",
+                               "midi",
+                               "seq",
+                               "kit",
+                               "sample",
+                               "clip",
+                               "bezier",
+                               "_path_join" })
                 native.values[name] = value (Type::builtin, s, name);
             for (auto name : { "cells", "points" })
                 native.values[name] = value (Type::grid, s, name);

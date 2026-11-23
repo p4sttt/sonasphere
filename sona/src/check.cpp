@@ -229,6 +229,8 @@ class Checker {
             }
             if (key == "length" || key == "stretch" || key == "duration")
                 require (arg, kTime, x.span);
+            if (name == "_path_join")
+                require (arg, bit (Type::string), x.span);
             if (name == "sine")
                 require (arg, bit (Type::hz), x.span);
             if (name == "perc")
@@ -237,8 +239,7 @@ class Checker {
                 require (arg, bit (Type::number), x.span);
             if (name == "sample" && (key.empty() || key == "path")) {
                 require (arg, bit (Type::string), x.span);
-                if (arg->known)
-                    sample_ (arg->known, x.span, n.span);
+                sample_ (arg->known, x.span, n.span);
             }
             if (name == "delayed")
                 require (
@@ -267,6 +268,8 @@ class Checker {
             );
         if (name == "sine" || name == "perc" || name == "delayed")
             return var (bit (Type::signal));
+        if (name == "_path_join")
+            return var (bit (Type::string));
         if (name == "midi")
             return var (bit (Type::hz));
         if (name == "clip")
