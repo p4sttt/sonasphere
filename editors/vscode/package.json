@@ -1,23 +1,24 @@
 {
   "name": "sona",
   "displayName": "Sonasphere",
-  "description": "Редактирование композиций .sona с помощью sona-lsp",
-  "version": "0.1.3",
+  "description": "%extension.description%",
+  "version": "0.1.4",
   "publisher": "sonasphere",
   "license": "GPL-2.0-only",
   "engines": { "vscode": "^1.82.0" },
+  "l10n": "./l10n",
   "main": "./extension.js",
   "categories": ["Programming Languages"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Подсветка и выравнивание дорожек доступны всегда. Для запуска sona-lsp нужно доверие к папке."
+      "description": "%workspaceTrust.description%"
     }
   },
   "contributes": {
     "commands": [{
       "command": "sona.alignTracks",
-      "title": "Выровнять дорожки",
+      "title": "%command.alignTracks%",
       "category": "Sonasphere",
       "enablement": "editorLangId == sona && !editorReadonly"
     }],
@@ -39,7 +40,7 @@
           "type": "string",
           "default": "sona-lsp",
           "scope": "machine",
-          "description": "Путь к sona-lsp. По умолчанию используется PATH редактора."
+          "description": "%setting.serverPath.description%"
         }
       }
     }

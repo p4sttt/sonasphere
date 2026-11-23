@@ -1,0 +1,6 @@
+{
+  "extension.description": "Редактирование композиций .sona с помощью sona-lsp",
+  "workspaceTrust.description": "Подсветка и выравнивание дорожек доступны всегда. Для запуска sona-lsp нужно доверие к папке.",
+  "command.alignTracks": "Выровнять дорожки",
+  "setting.serverPath.description": "Путь к sona-lsp. По умолчанию используется PATH редактора."
+}

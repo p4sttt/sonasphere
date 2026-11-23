@@ -1,0 +1,6 @@
+{
+  "extension.description": "Edit Sona compositions with sona-lsp.",
+  "workspaceTrust.description": "Syntax highlighting and track alignment are always available. Starting sona-lsp requires a trusted workspace.",
+  "command.alignTracks": "Align Tracks",
+  "setting.serverPath.description": "Path to sona-lsp. Defaults to the executable on VS Code’s PATH."
+}

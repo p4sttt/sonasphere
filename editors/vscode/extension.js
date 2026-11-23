@@ -34,7 +34,8 @@ function activate(context) {
             const changes = edits(editor.document, editor.options);
             for (const change of changes) builder.replace(change.range, change.newText);
             if (!changes.length) {
-                vscode.window.setStatusBarMessage('Sona: нет соседних дорожек одинаковой длины, требующих выравнивания.', 4000);
+                const message = vscode.l10n.t('Sona found no adjacent tracks of equal length that need alignment.');
+                vscode.window.setStatusBarMessage(message, 4000);
             }
         })
     );
