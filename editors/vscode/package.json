@@ -2,7 +2,7 @@
   "name": "sona",
   "displayName": "Sonasphere",
   "description": "%extension.description%",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "sonasphere",
   "license": "GPL-2.0-only",
   "engines": { "vscode": "^1.82.0" },
@@ -33,7 +33,12 @@
       "commandPalette": [{ "command": "sona.alignTracks", "when": "editorLangId == sona" }]
     },
     "configurationDefaults": { "[sona]": { "editor.defaultFormatter": "sonasphere.sona" } },
-    "languages": [{ "id": "sona", "aliases": ["Sona"], "extensions": [".sona"] }],
+    "languages": [{
+      "id": "sona",
+      "aliases": ["Sona"],
+      "extensions": [".sona"],
+      "configuration": "./language-configuration.json"
+    }],
     "grammars": [{ "language": "sona", "scopeName": "source.sona", "path": "./syntaxes/sona.tmLanguage.json" }],
     "configuration": {
       "title": "Sonasphere",

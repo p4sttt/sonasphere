@@ -46,19 +46,27 @@ function normalizeLine(text, mask, indent, continued) {
     let source = continued ? text.slice(0, begin) : indent;
     let code = continued ? mask.slice(0, begin) : indent;
     const body = mask.slice(begin, end);
+    // match note names before identifiers so a negative octave stays part of the note.
+    const tokens = /[A-G][#b]?-\d\w*|\w+|@+|;+|[^ \t]/g;
     let last = 0;
-    for (const match of body.matchAll(/[ \t]*([=,])[ \t]*/g)) {
-        const at = match.index;
-        const after = at + match[0].length;
-        const separator = match[1];
-        const beforeSpace = separator === '=' && at > 0 ? ' ' : '';
-        const afterSpace = after < body.length && !')]}'.includes(body[after]) ? ' ' : '';
-        const replacement = beforeSpace + separator + afterSpace;
-        source += text.slice(begin + last, begin + at) + replacement;
-        code += body.slice(last, at) + replacement;
-        last = after;
+    let spaceAfter = false;
+    let hasOperand = false;
+    for (const match of body.matchAll(tokens)) {
+        const token = match[0];
+        const binary = /^[+*/=]$/.test(token) || (token === '-' && hasOperand);
+        let gap = body.slice(last, match.index);
+        if (token === ',' || (spaceAfter && /^[)\]}]$/.test(token))) gap = '';
+        else if (last && (binary || spaceAfter)) gap = ' ';
+        last = match.index + token.length;
+        source += gap + text.slice(begin + match.index, begin + last);
+        code += gap + token;
+        const statement = match.index === 0 && (token === 'ret' || token === 'play');
+        spaceAfter = binary || token === ',' || statement;
+        if (!token.startsWith(';')) {
+            hasOperand = !spaceAfter && /[\w@)\]}]$/.test(token);
+        }
     }
-    return { text: source + text.slice(begin + last, end), mask: code + body.slice(last) };
+    return { text: source, mask: code };
 }
 
 function formatDocument(source, tabSize, firstLine = 0, lastLine = Infinity) {
