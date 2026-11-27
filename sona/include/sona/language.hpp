@@ -101,6 +101,7 @@ using SourceBuffers = std::map<std::filesystem::path, std::string>;
 std::filesystem::path             source_path (const std::filesystem::path& path);
 std::filesystem::path             module_path (const Node& import, const SourceBuffers& buffers);
 std::span<const std::string_view> native_names ();
+const std::vector<std::string>*   native_parameters (std::string_view name);
 std::optional<Program>
 module_program (const std::filesystem::path& path, const SourceBuffers& buffers);
 Evaluation evaluate (const std::vector<Node>& statements, const SourceBuffers& buffers = {});

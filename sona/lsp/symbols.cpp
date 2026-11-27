@@ -12,6 +12,7 @@ struct Binding {
     const Node*         node = nullptr;
     const Env*          env  = nullptr;
     std::optional<Span> location{};
+    std::string_view    native{};
 };
 bool
 declares (const Node& n) {
@@ -55,6 +56,17 @@ kind (const Binding& b) {
     return 6;
 }
 
+std::string
+effect_signature (const Node& effect) {
+    std::string text = "effect " + effect.text + "(";
+    for (size_t i = 1; i + 1 < effect.children.size(); ++i) {
+        if (i > 1)
+            text += ", ";
+        text += spelling (effect.children[i].span);
+    }
+    return text + ")";
+}
+
 class Lookup {
     const SourceBuffers&                     buffers_;
     std::deque<Env>                          scopes_;
@@ -64,6 +76,7 @@ class Lookup {
     std::set<const Node*>                    visiting_;
     const size_t                             at_;
     Symbols                                  result_;
+    bool                                     completing_;
 
     Env&
     scope (const Env& parent) {
@@ -157,8 +170,12 @@ class Lookup {
     void
     suggest (const Env& env, bool keywords = true) {
         result_.completions.clear();
-        for (auto& [name, b] : env)
-            result_.completions.emplace (name, kind (b));
+        for (auto& [name, b] : env) {
+            auto& item = result_.completions[name];
+            item.kind  = kind (b);
+            if (completing_ && b.node && b.node->form == Form::effect)
+                item.detail = effect_signature (*b.node);
+        }
         if (keywords)
             for (auto word : { "fn",
                                "effect",
@@ -191,6 +208,155 @@ class Lookup {
                 result_.definition = value.location;
                 return;
             }
+        }
+    }
+    // follow the source declaration without evaluating the buffer or constructing a sound.
+    struct Origin {
+        Binding binding;
+        bool    applied = false;
+
+        bool
+        pattern () const {
+            return (binding.node && binding.node->form == Form::list) ||
+                   (applied && binding.native == "seq");
+        }
+        bool
+        playable () const {
+            return pattern() || binding.native == "clip" || binding.native == "sample" ||
+                   (binding.node && binding.node->form == Form::instrument);
+        }
+    };
+    Origin
+    origin (Binding b) {
+        std::set<const Node*> seen;
+        bool                  applied = false;
+        while (b.node) {
+            const auto& n = *b.node;
+            if (!seen.insert (&n).second)
+                return {};
+            const auto& env = *b.env;
+            if (n.form == Form::name)
+                b = resolve (n, env);
+            else if (n.form == Form::field || n.form == Form::assignment)
+                b = binding (n.children.front(), env);
+            else if (n.form == Form::call || n.form == Form::construct) {
+                applied = true;
+                b       = binding (n.children.front(), env);
+            } else if (n.form == Form::import && n.children.size() > 1) {
+                b = find (module (module_path (n, buffers_)), n.children[1].text);
+                for (size_t i = 2; i < n.children.size(); ++i)
+                    b = find (members (b), n.children[i].text);
+            } else
+                break;
+        }
+        return { b, applied };
+    }
+
+    void
+    argument_names (const Node& call, const Node& slot, const Origin& target) {
+        const auto& [b, applied] = target;
+        std::vector<std::pair<std::string, std::string>> parameters;
+        const bool                                       braces = call.form == Form::construct;
+        if (b.node) {
+            const auto& decl = *b.node;
+            if (decl.form == Form::instrument || decl.form == Form::effect ||
+                decl.form == Form::function) {
+                if (braces == (decl.form == Form::function) ||
+                    (applied && decl.form == Form::function))
+                    return;
+                for (size_t i = decl.form == Form::effect ? 1 : 0; i + 1 < decl.children.size();
+                     ++i) {
+                    const auto& param = decl.children[i];
+                    parameters.emplace_back (param.text, spelling (param.span));
+                }
+            }
+        } else {
+            auto name = b.native;
+            if (name == "_fadein" || name == "_fadeout")
+                name.remove_prefix (1);
+            const bool constructor = name == "clip" || name == "sample" || name == "fadein" ||
+                                     name == "fadeout" || name == "bezier";
+            if (constructor == braces &&
+                (!applied || name == "clip" || name == "fadein" || name == "fadeout"))
+                if (auto names = native_parameters (name))
+                    for (auto& param : *names)
+                        parameters.emplace_back (param, std::string (name));
+        }
+        size_t                positional = 0;
+        std::set<std::string> used;
+        for (size_t i = 1; i < call.children.size(); ++i) {
+            const auto& arg = call.children[i];
+            if (&arg == &slot)
+                continue;
+            if (arg.form == Form::field)
+                used.insert (arg.text);
+            else if (arg.span.end <= slot.span.begin)
+                ++positional;
+        }
+        for (size_t i = 0; i < std::min (positional, parameters.size()); ++i)
+            used.insert (parameters[i].first);
+        if (braces && target.playable()) {
+            parameters.emplace_back ("effects", "effects = [ … ]");
+            parameters.emplace_back ("length", "length");
+            if (target.pattern())
+                parameters.emplace_back ("stretch", "stretch");
+        }
+        for (auto& [name, detail] : parameters) {
+            if (used.contains (name))
+                continue;
+            result_.completions[name] = { 5,
+                                          detail,
+                                          slot.form == Form::field ? name : name + " = " };
+        }
+    }
+
+    void
+    effect_names (const Node& ref, const Env& env, bool has_braces) {
+        result_.completions.clear();
+        auto add = [&] (const std::string& name, Binding candidate, bool import_fx = false) {
+            auto [b, applied] = origin (candidate);
+            if (!b.node || b.node->form != Form::effect)
+                return;
+            result_.completions[name] = { applied ? 6 : 3,
+                                          effect_signature (*b.node) +
+                                              (import_fx ? " (import fx)" : ""),
+                                          applied || has_braces ? name : name + " {}",
+                                          import_fx };
+        };
+        auto    library_fx   = source_path (library_directory() / "fx.sona");
+        auto    local_fx     = source_path (ref.span.source->path.parent_path() / "fx.sona");
+        bool    offer_import = !env.contains ("fx") && ref.span.source->path != library_fx &&
+                               (local_fx == library_fx || (!buffers_.contains (local_fx) &&
+                                                           !std::filesystem::exists (local_fx)));
+        Binding parent;
+        for (size_t i = 0; i < ref.identifiers.size(); ++i) {
+            const auto& part = ref.identifiers[i];
+            if (contains (part, at_)) {
+                if (i > 0) {
+                    for (auto& [name, b] : members (parent))
+                        add (name, b);
+                    if (offer_import && i == 1 && spelling (ref.identifiers.front()) == "fx")
+                        for (auto& [name, b] : module (library_fx))
+                            add (name, b, true);
+                } else {
+                    for (auto& [name, b] : env) {
+                        add (name, b);
+                        if (b.node && b.node->form == Form::import) {
+                            if (b.node->children.size() == 1 &&
+                                module_path (*b.node, buffers_) == library_fx)
+                                offer_import = false;
+                            for (auto& [member, child] : members (b))
+                                add (name + "::" + member, child);
+                        }
+                    }
+                    if (offer_import)
+                        for (auto& [name, b] : module (library_fx))
+                            add ("fx::" + name, b, true);
+                }
+                return;
+            }
+            auto name = spelling (part);
+            parent    = i ? find (members (parent), name) : find (env, name);
         }
     }
     void
@@ -247,6 +413,33 @@ class Lookup {
             suggest (*local);
             return;
         }
+        if (completing_ && (n.form == Form::call || n.form == Form::construct)) {
+            for (size_t i = 1; i < n.children.size(); ++i) {
+                const auto& arg = n.children[i];
+                if (!contains (arg.span, at_))
+                    continue;
+                const auto target = origin (binding (n.children.front(), env));
+                if ((arg.form == Form::field || arg.form == Form::name) &&
+                    arg.identifiers.size() == 1 && contains (arg.identifiers.front(), at_)) {
+                    if (arg.form == Form::field)
+                        result_.completions.clear();
+                    argument_names (n, arg, target);
+                    return;
+                }
+                if (n.form == Form::construct && target.playable() && arg.form == Form::field &&
+                    arg.text == "effects" && arg.children.front().form == Form::list) {
+                    for (const auto& item : arg.children.front().children) {
+                        bool        constructed = item.form == Form::construct;
+                        const auto& ref         = constructed ? item.children.front() : item;
+                        if (ref.form == Form::name && contains (ref.span, at_)) {
+                            effect_names (ref, env, constructed);
+                            return;
+                        }
+                    }
+                }
+                break;
+            }
+        }
         if ((n.form == Form::call || n.form == Form::construct) &&
             n.children.front().form == Form::name) {
             auto callee = resolve (n.children.front(), env);
@@ -273,11 +466,12 @@ class Lookup {
     }
 
 public:
-    Lookup (size_t at, const SourceBuffers& buffers) : buffers_ (buffers), at_ (at) {}
+    Lookup (size_t at, const SourceBuffers& buffers, bool completing = false) :
+        buffers_ (buffers), at_ (at), completing_ (completing) {}
     Symbols
     run (const Program& program) {
         for (auto name : native_names())
-            base_.emplace (name, Binding{});
+            base_.emplace (name, Binding{ nullptr, nullptr, {}, name });
         auto prelude = module (source_path (library_directory() / "prelude.sona"));
         for (auto& [name, b] : prelude)
             base_[name] = b;
@@ -296,5 +490,24 @@ public:
 Symbols
 symbols (const Program& program, size_t offset, const SourceBuffers& buffers) {
     return Lookup (offset, buffers).run (program);
+}
+Symbols
+complete (Source source, size_t offset, const SourceBuffers& buffers) {
+    // a name at the cursor gives the real parser a value even in an empty argument or list.
+    auto& text = source.text;
+    auto  word = [] (char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '_';
+    };
+    size_t begin = offset, end = offset;
+    while (begin && word (text[begin - 1]))
+        --begin;
+    while (end < text.size() && word (text[end]))
+        ++end;
+    constexpr std::string_view probe = "__sona_completion";
+    text.replace (begin, end - begin, probe);
+    auto result = Lookup (begin + 1, buffers, true).run (parse (std::move (source)));
+    result.completions.erase (std::string (probe));
+    return result;
 }
 }  // namespace sona::lsp

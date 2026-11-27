@@ -170,7 +170,8 @@ public:
             if (method == "initialize" && !initialized_) {
                 initialized_  = true;
                 auto triggers = Json::array();
-                triggers.append (":");
+                for (auto trigger : { ":", "{", "(", "[", "," })
+                    triggers.append (trigger);
                 result = { { "capabilities",
                              { { "positionEncoding", "utf-16" },
                                { "textDocumentSync", { { "openClose", true }, { "change", 2 } } },
@@ -199,13 +200,37 @@ public:
                 if (it != documents_.end()) {
                     auto& doc = it->second;
                     auto  at  = offset (buffers_.at (doc.path), p["position"]);
-                    auto  hit = symbols (doc.program, at, buffers_);
+
                     if (method == "textDocument/completion") {
-                        result = Json::array();
-                        for (auto& [name, kind] : hit.completions)
-                            result.append ({ { "label", name }, { "kind", kind } });
-                    } else if (hit.definition)
-                        result = location (*hit.definition);
+                        auto hit = complete ({ doc.path, buffers_.at (doc.path) }, at, buffers_);
+                        result   = Json::array();
+                        for (const auto& [name, item] : hit.completions) {
+                            Json entry = { { "label", name }, { "kind", item.kind } };
+                            if (item.kind == 5)
+                                entry.put ("sortText", "0" + name);
+                            if (!item.detail.empty())
+                                entry.put ("detail", item.detail);
+                            if (!item.insert_text.empty())
+                                entry.put ("insertText", item.insert_text);
+                            if (item.import_fx) {
+                                auto        changes = Json::array();
+                                Json        start   = { { "line", 0 }, { "character", 0 } };
+                                const auto& text    = buffers_.at (doc.path);
+                                auto        newline =
+                                    text.find ("\r\n") == std::string::npos ? "\n" : "\r\n";
+                                changes.append (
+                                    { { "range", { { "start", start }, { "end", start } } },
+                                      { "newText", std::string ("import fx") + newline } }
+                                );
+                                entry.put ("additionalTextEdits", changes);
+                            }
+                            result.append (entry);
+                        }
+                    } else {
+                        auto hit = symbols (doc.program, at, buffers_);
+                        if (hit.definition)
+                            result = location (*hit.definition);
+                    }
                 }
             } else {
                 if (reply)

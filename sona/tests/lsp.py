@@ -111,6 +111,86 @@ class LanguageServer(unittest.TestCase):
             self.assertTrue({"p", "earlier"} <= labels("typing"))
             self.assertEqual(list(folder.iterdir()), [])
 
+    def test_effect_and_object_completions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            uri = (folder / "beat.sona").as_uri()
+            module = (folder / "custom.sona").as_uri()
+            c = Conversation()
+            c.open(module, "effect chorus(signal, depth = 0.3) { ret signal * depth }")
+            c.open(uri, "")
+            preface = ("import fx as rack\nimport custom::chorus as widen\n"
+                       "room = rack::reverb {}\nbeat = [tone, -]\n")
+            examples = {
+                "clip": "play clip { | }",
+                "effects": "play clip { effects = [ | ] }",
+                "prefix": "play clip { effects = [rack::|] }",
+                "namespace": "x = rack::|",
+                "incomplete": "play clip { effects = [rack::break_stutter { ga|",
+                "echo": "play clip { effects = [echo { 30_ms, | }] }",
+                "existing": "x = echo { w|et = 0.4, delay = 90_ms }",
+                "local": "x = widen { | }",
+                "preset": "x = room { | }",
+                "pattern": "x = beat { | }",
+                "value": "x = echo { wet = | }",
+                "shadow": "fn test(echo) { ret echo { | } }",
+            }
+            for version, (key, example) in enumerate(examples.items(), 2):
+                text = preface + example
+                left, right = text.split("|")
+                c.change(uri, version, {"text": left + right})
+                c.at("completion", key, uri, left.count("\n"), size(left.split("\n")[-1]))
+            response, _ = c.run(folder)
+            items = {key: {x["label"]: x for x in response[key]} for key in examples}
+            props = lambda key: {k for k, v in items[key].items() if v["kind"] == 5}
+            self.assertEqual(props("clip"), {"parallel", "sequential", "duration", "tempo", "meter", "effects", "length"})
+            self.assertTrue({"echo", "rack::distortion", "widen", "room"} <= items["effects"].keys())
+            self.assertNotIn("tone", items["effects"])
+            self.assertEqual(items["effects"]["room"]["insertText"], "room")
+            self.assertEqual(items["prefix"]["reverb"]["insertText"], "reverb {}")
+            self.assertIn("wet = 0.35", items["namespace"]["reverb"]["detail"])
+            self.assertEqual(props("incomplete"), {"gap", "wet"})
+            self.assertEqual(items["incomplete"]["gap"]["detail"], "gap = 32_ms")
+            self.assertEqual(props("echo"), {"wet"})
+            self.assertEqual(items["echo"]["wet"]["insertText"], "wet = ")
+            self.assertEqual(items["existing"]["wet"]["insertText"], "wet")
+            self.assertEqual(props("local"), {"depth"})
+            self.assertEqual(props("preset"), {"wet"})
+            self.assertEqual(props("pattern"), {"length", "effects", "stretch"})
+            self.assertNotIn("wet", props("value"))
+            self.assertNotIn("wet", props("shadow"))
+
+    def test_effect_catalog_import_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            uri = (folder / "beat.sona").as_uri()
+            prefix = 'play tone { effects = ['
+            source = '// 🎵\r\n' + prefix + '] }'
+            c = Conversation()
+            c.open(uri, source)
+            c.at("completion", "catalog", uri, 1, len(prefix))
+            c.change(uri, 2, {"text": source.replace('[]', '[fx::]')})
+            c.at("completion", "qualified", uri, 1, len(prefix) + 4)
+            c.change(uri, 3, {"text": "fx = kit { wet = 1 }\n" + source})
+            c.at("completion", "shadowed", uri, 2, len(prefix))
+            c.change(uri, 4, {"text": "k = kit { effects = [] }"})
+            c.at("completion", "kit_field", uri, 0, len("k = kit { effects = ["))
+            results, _ = c.run(folder)
+            items = lambda key: {x["label"]: x for x in results[key]}
+            picked = items("catalog")["fx::reverb"]
+            self.assertEqual(picked["insertText"], "fx::reverb {}")
+            edit, = picked["additionalTextEdits"]
+            self.assertEqual(edit, {"range": {"start": pos(0, 0), "end": pos(0, 0)},
+                                    "newText": "import fx\r\n"})
+            self.assertEqual(items("qualified")["reverb"]["additionalTextEdits"], [edit])
+            self.assertNotIn("additionalTextEdits", items("catalog")["echo"])
+            self.assertNotIn("fx::reverb", items("shadowed"))
+            self.assertIn("tone", items("kit_field"))
+            c = Conversation()
+            c.open(uri, edit["newText"] + source.replace("[]", "[" + picked["insertText"] + "]"))
+            _, diagnostics = c.run(folder)
+            self.assertEqual(diagnostics[0]["diagnostics"], [])
+
     def test_shadowing_kits_and_forward_references(self):
         with tempfile.TemporaryDirectory() as tmp:
             uri = (Path(tmp).resolve() / "scopes.sona").as_uri()

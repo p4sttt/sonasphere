@@ -89,6 +89,24 @@ native_names () {
     return names;
 }
 
+const std::vector<std::string>*
+native_parameters (std::string_view name) {
+    static const std::map<std::string, std::vector<std::string>, std::less<>> sigs = {
+        { "sine", { "freq" } },
+        { "midi", { "note" } },
+        { "perc", { "attack", "release" } },
+        { "delayed", { "input", "delay" } },
+        { "sample", { "path" } },
+        { "_path_join", { "base", "path" } },
+        { "clip", { "parallel", "sequential", "duration", "tempo", "meter" } },
+        { "fadein", { "power" } },
+        { "fadeout", { "power" } },
+        { "bezier", { "out", "in" } }
+    };
+    auto it = sigs.find (name);
+    return it == sigs.end() ? nullptr : &it->second;
+}
+
 V
 value (Type t, const Span& span, std::string name, Real n, std::vector<V> items, Fields fields) {
     return std::make_shared<Value> (
@@ -652,26 +670,14 @@ class Evaluator {
             }
             return value (Type::sequence, s, {}, 0, parts);
         }
-        const std::map<std::string, std::vector<std::string>> sigs = {
-            { "sine", { "freq" } },
-            { "midi", { "note" } },
-            { "perc", { "attack", "release" } },
-            { "delayed", { "input", "delay" } },
-            { "sample", { "path" } },
-            { "_path_join", { "base", "path" } },
-            { "clip", { "parallel", "sequential", "duration", "tempo", "meter" } },
-            { "fadein", { "power" } },
-            { "fadeout", { "power" } },
-            { "bezier", { "out", "in" } }
-        };
-        auto it = sigs.find (name);
-        if (it == sigs.end())
+        const auto* parameters = native_parameters (name);
+        if (!parameters)
             error (s, "unknown constructor '" + name + "'");
         bool function = name == "sine" || name == "midi" || name == "perc" || name == "delayed" ||
                         name == "_path_join";
         if (call != function)
             error (s, function ? "use parentheses for a function" : "use braces for a constructor");
-        auto f   = bind (args, it->second, s);
+        auto f   = bind (args, *parameters, s);
         auto get = [&] (std::string key) {
             if (!f.contains (key))
                 error (s, "missing argument '" + key + "'");
