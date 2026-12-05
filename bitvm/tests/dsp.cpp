@@ -73,11 +73,32 @@ TEST (CompiledGraph, RejectsInvalidTopologyAndUnknownUnits) {
 }
 
 TEST (GraphInstance, ImplementsEveryCatalogEntry) {
-    constexpr std::array<std::string_view, 20> definitions = {
-        "add.ar 3 2",  "sub.ar 3 2",   "mul.ar 3 2",     "div.ar 3 2",  "sin_osc.ar",
-        "env_perc.ar", "env_asr.ar",   "out.ar 0 1",     "in.ar 0",     "saw_osc.ar",
-        "tri_osc.ar",  "pulse_osc.ar", "white_noise.ar", "env_adsr.ar", "lpf.ar 1",
-        "hpf.ar 1",    "delay.ar 1",   "reverb.ar 1",    "pan2.ar 1",   "play_buf.ar 0"
+    constexpr std::array<std::string_view, 25> definitions = {
+        "add.ar 3 2",
+        "sub.ar 3 2",
+        "mul.ar 3 2",
+        "div.ar 3 2",
+        "sin_osc.ar",
+        "env_perc.ar",
+        "env_asr.ar",
+        "out.ar 0 1",
+        "in.ar 0",
+        "saw_osc.ar",
+        "tri_osc.ar",
+        "pulse_osc.ar",
+        "white_noise.ar",
+        "env_adsr.ar",
+        "lpf.ar 1",
+        "hpf.ar 1",
+        "delay.ar 1",
+        "reverb.ar 1",
+        "pan2.ar 1",
+        "play_buf.ar 0",
+        "sin_pm.ar 440 0",
+        "res_lpf.ar 1 440",
+        "grains.ar 0 0 0 0.1 10",
+        "table_osc.ar 0 2 440",
+        "voice_adsr.ar 1 .1 .1 .5 .1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
     };
     ASSERT_EQ (proto::catalog().size(), definitions.size());
     for (const auto definition : definitions) {

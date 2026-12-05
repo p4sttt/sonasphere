@@ -60,7 +60,7 @@ TEST (Language, HalfOpenCellsPointsAndSubdivisions) {
     auto left = starts (*c, { 0, 750000000 }), right = starts (*c, { 750000000, 1000000000 });
     left.insert (left.end(), right.begin(), right.end());
     EXPECT_EQ (left, starts (*c, { 0, 1000000000 }));
-    c = song ("tempo = 1_cps\ngrid = points\nplay clip { parallel = [[tone,tone,tone]] }");
+    c = song ("tempo = 1_cps\ngrid = points\nplay clip { par = [[tone,tone,tone]] }");
     ASSERT_TRUE (c);
     EXPECT_EQ (
         starts (*c, { 0, 2000000000 }),
@@ -112,16 +112,45 @@ TEST (Language, ScopedKitsImportsAndExplicitArrays) {
     ASSERT_TRUE (s);
     EXPECT_EQ (starts (*s, { 0, 2000000001 }), (std::vector<Tick>{ 0, 1000000000, 2000000000 }));
 }
+TEST (Language, ClipFieldsComposeAlongsideTheSequenceFunction) {
+    auto c = song (R"(tempo = 1_cps
+a = [tone, -]
+b = [-, tone]
+layer = clip { par = [seq(a, b), b], dur = 2_bars }
+parts = clip { seq = [layer, layer] }
+fn as_clip(x: Clip) { ret x }
+fn repeat_parts() { ret as_clip(parts { seq = [layer, layer] }) }
+play repeat_parts())");
+    ASSERT_TRUE (c);
+    EXPECT_EQ (c->musical_end, 4000000000);
+    EXPECT_EQ (
+        starts (*c, { 0, 4000000000 }),
+        (std::vector<Tick>{ 0,
+                            500000000,
+                            1500000000,
+                            1500000000,
+                            2000000000,
+                            2500000000,
+                            3500000000,
+                            3500000000 })
+    );
+    for (auto fields : { "par=[tone], seq=[tone]",
+                         "parallel=[tone]",
+                         "sequential=[tone]",
+                         "par=[tone], duration=1_bar" })
+        EXPECT_FALSE (compile (std::string ("play clip {") + fields + "}").errors.empty())
+            << fields;
+}
 TEST (Language, ClipBoundariesAndExternalTails) {
     const std::string setup =
         "tempo = 1_cps\np = [tone {length = 100_ms}]\nroom = echo {delay=250_ms}\n";
     auto a = song (
-        setup + "wet = p { effects = [room] }\nplay clip { parallel = [wet], duration=50_ms }"
+        setup + "wet = p { effects = [room] }\nplay clip { par = [wet], dur=50_ms }"
     );
     auto b = song (
         setup +
-        "dry = clip { parallel = [p], duration=50_ms }\nwet = dry { effects = [room] }\nplay clip "
-        "{ sequential = [wet, dry] }"
+        "dry = clip { par = [p], dur=50_ms }\nwet = dry { effects = [room] }\nplay clip "
+        "{ seq = [wet, dry] }"
     );
     ASSERT_TRUE (a);
     ASSERT_TRUE (b);
@@ -129,13 +158,13 @@ TEST (Language, ClipBoundariesAndExternalTails) {
     EXPECT_EQ (b->musical_end, 100000000);
     EXPECT_EQ (b->audible_end, 300000000);
     EXPECT_EQ (starts (*b, { 50000000, 50000001 }), (std::vector<Tick>{ 50000000 }));
-    auto conflict = compile (setup + "a = clip { parallel=[p], tempo=2_cps }\nplay [p,a]");
+    auto conflict = compile (setup + "a = clip { par=[p], tempo=2_cps }\nplay [p,a]");
     EXPECT_FALSE (conflict.errors.empty());
-    auto unreachable = compile (setup + "play clip { sequential=[p,p] }");
+    auto unreachable = compile (setup + "play clip { seq=[p,p] }");
     EXPECT_FALSE (unreachable.errors.empty());
 }
 TEST (Language, CurvesValidateCoordinatesHandlesAndDimensions) {
-    auto base = "p = [tone]\nx = clip { parallel = [p], duration = 2_bars }\n";
+    auto base = "p = [tone]\nx = clip { par = [p], dur = 2_bars }\n";
     auto s    = song (
         base +
         std::string (
@@ -199,8 +228,8 @@ TEST (Language, CheckUnusedFunctionsAndReportBothConstraints) {
 TEST (Language, EditsKeepOriginalSoundAndEffectAndAcceptScopedTempo) {
     auto s = song (
         "tempo=1_cps\na=tone {A2}\nb=a {freq=220_Hz}\nroom=echo {}\nquick=room "
-        "{delay=50_ms}\np=[a,b]\npart=clip {parallel=[p],duration=1_bar}\nfast=part "
-        "{tempo=2_cps,effects=[quick]}\nplay clip {sequential=[fast,part]}"
+        "{delay=50_ms}\np=[a,b]\npart=clip {par=[p],dur=1_bar}\nfast=part "
+        "{tempo=2_cps,effects=[quick]}\nplay clip {seq=[fast,part]}"
     );
     ASSERT_TRUE (s);
     EXPECT_EQ (s->musical_end, 1500000000);

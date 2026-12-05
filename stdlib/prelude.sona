@@ -1,3 +1,5 @@
+import synth as synth_dsp
+
 tempo = 120_bpm
 meter = 4/4
 grid = cells
@@ -8,8 +10,8 @@ linear = _linear
 fadein = _fadein { power = 2 }
 fadeout = _fadeout { power = 2 }
 
-instrument tone(freq = 440_Hz) {
-    ret sine(freq) * perc(5_ms, 180_ms) * 0.25
+inst tone(freq = 440_Hz) {
+    ret synth_dsp::voice { signal = synth_dsp::sine(freq) * synth_dsp::perc(5_ms, 180_ms) * 0.25 }
 }
 
 effect echo(input, delay = 250_ms, wet = 0.5) {

@@ -20,8 +20,8 @@ with drums::tr808 as space {
     beat = [bd, -, rim, -, -, oh, -, cp]
 }
 
-a = clip { parallel = [glitch::beat], tempo = 160_bpm, duration = 2_bars }
-b = clip { parallel = [breaks::beat], tempo = 192_bpm, duration = 2_bars }
-c = clip { parallel = [jungle::beat], tempo = 180_bpm, duration = 2_bars }
-d = clip { parallel = [space::beat], tempo = 90_bpm, duration = 1_bar, effects = [fx::ambient_wash {}] }
-play clip { sequential = [a, b, c, d] }
+a = clip { par = [glitch::beat], tempo = 160_bpm, dur = 2_bars }
+b = clip { par = [breaks::beat], tempo = 192_bpm, dur = 2_bars }
+c = clip { par = [jungle::beat], tempo = 180_bpm, dur = 2_bars }
+d = clip { par = [space::beat], tempo = 90_bpm, dur = 1_bar, effects = [fx::ambient_wash {}] }
+play clip { seq = [a, b, c, d] }

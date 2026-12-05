@@ -12,7 +12,7 @@ paths.set_quoted('SONA_INSTALLED_LIBRARY', installed_library)
 paths.set_quoted('SONA_BUILD_RENDERER', renderer.full_path())
 paths.set_quoted('SONA_BUILD_BIN', meson.current_build_dir())
 configure_file(output: 'sona_paths.hpp', configuration: paths)
-install_data('../stdlib/prelude.sona', '../stdlib/drums.sona', '../stdlib/fx.sona', install_dir: library_install_dir)
+install_data('../stdlib/prelude.sona', '../stdlib/drums.sona', '../stdlib/fx.sona', '../stdlib/synth.sona', install_dir: library_install_dir)
 
 install_subdir('../stdlib/hits', install_dir: library_install_dir)
 install_data('../LICENSE', install_dir: get_option('datadir') / 'licenses' / meson.project_name())

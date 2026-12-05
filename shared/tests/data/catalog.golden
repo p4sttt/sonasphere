@@ -1,3 +1,68 @@
+unit sin_pm {
+    rates: ar
+    input: freq read=unit required
+    input: phase read=unit default=0
+    outputs: 1
+    done: false
+    description: sine with audio-rate phase displacement in radians
+}
+unit res_lpf {
+    rates: ar
+    input: signal read=unit required
+    input: cutoff read=unit required
+    input: resonance read=unit default=0.707
+    outputs: 1
+    done: false
+    description: two-pole low-pass filter with Q
+}
+unit grains {
+    rates: ar
+    input: buf read=ir required
+    input: position read=unit required
+    input: seconds_position read=ir default=0
+    input: size read=ir required
+    input: density read=unit required
+    input: speed read=unit default=1
+    outputs: 1
+    done: false
+    description: overlapping Hann-windowed grains from a sample buffer
+}
+unit table_osc {
+    rates: ar
+    input: buf read=ir required
+    input: frame_size read=ir required
+    input: freq read=unit required
+    input: position read=unit default=0
+    outputs: 1
+    done: false
+    description: phase-continuous interpolated wavetable oscillator
+}
+unit voice_adsr {
+    rates: ar
+    input: gate_seconds read=ir required
+    input: attack read=ir required
+    input: decay read=ir required
+    input: sustain read=ir required
+    input: release read=ir required
+    input: attack_shape read=ir required
+    input: attack_a read=ir required
+    input: attack_b read=ir required
+    input: attack_c read=ir required
+    input: attack_d read=ir required
+    input: decay_shape read=ir required
+    input: decay_a read=ir required
+    input: decay_b read=ir required
+    input: decay_c read=ir required
+    input: decay_d read=ir required
+    input: release_shape read=ir required
+    input: release_a read=ir required
+    input: release_b read=ir required
+    input: release_c read=ir required
+    input: release_d read=ir required
+    outputs: 1
+    done: false
+    description: timed ADSR with independent segment shapes
+}
 unit add {
     rates: ir,kr,ar
     input: a read=unit required

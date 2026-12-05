@@ -70,12 +70,21 @@ module_program (const fs::path& path, const SourceBuffers& buffers) {
 namespace
 {
 constexpr std::pair<std::string_view, Type> kNative[] = {
-    { "sine", Type::builtin },       { "perc", Type::builtin },  { "delayed", Type::builtin },
-    { "midi", Type::builtin },       { "seq", Type::builtin },   { "kit", Type::builtin },
-    { "sample", Type::builtin },     { "clip", Type::builtin },  { "bezier", Type::builtin },
-    { "_path_join", Type::builtin }, { "cells", Type::grid },    { "points", Type::grid },
-    { "_step", Type::shape },        { "_linear", Type::shape }, { "_fadein", Type::shape },
-    { "_fadeout", Type::shape }
+    { "sine", Type::builtin },       { "perc", Type::builtin },
+    { "delayed", Type::builtin },    { "midi", Type::builtin },
+    { "seq", Type::builtin },        { "kit", Type::builtin },
+    { "sample", Type::builtin },     { "clip", Type::builtin },
+    { "bezier", Type::builtin },     { "_path_join", Type::builtin },
+    { "cells", Type::grid },         { "points", Type::grid },
+    { "_step", Type::shape },        { "_linear", Type::shape },
+    { "_fadein", Type::shape },      { "_fadeout", Type::shape },
+    { "cell", Type::gate_cell },     { "_perc", Type::builtin },
+    { "_sine", Type::builtin },      { "_saw", Type::builtin },
+    { "_triangle", Type::builtin },  { "_pulse", Type::builtin },
+    { "_lowpass", Type::builtin },   { "_voice", Type::builtin },
+    { "_grains", Type::builtin },    { "_wavetable", Type::builtin },
+    { "_table_osc", Type::builtin }, { "_adsr", Type::builtin },
+    { "exponential", Type::builtin }
 };
 }
 std::span<const std::string_view>
@@ -93,12 +102,30 @@ const std::vector<std::string>*
 native_parameters (std::string_view name) {
     static const std::map<std::string, std::vector<std::string>, std::less<>> sigs = {
         { "sine", { "freq" } },
+        { "_sine", { "freq", "phase" } },
+        { "_saw", { "freq" } },
+        { "_triangle", { "freq" } },
+        { "_pulse", { "freq", "width" } },
+        { "_lowpass", { "input", "cutoff", "resonance" } },
+        { "_grains", { "sample", "position", "size", "density", "speed" } },
+        { "_wavetable", { "path", "frame_size" } },
+        { "_table_osc", { "table", "freq", "position" } },
+        { "_voice", { "signal", "envelope", "gain", "length" } },
+        { "_adsr",
+          { "attack",
+            "decay",
+            "sustain",
+            "release",
+            "attack_shape",
+            "decay_shape",
+            "release_shape" } },
+        { "exponential", { "curve" } },
         { "midi", { "note" } },
         { "perc", { "attack", "release" } },
         { "delayed", { "input", "delay" } },
         { "sample", { "path" } },
         { "_path_join", { "base", "path" } },
-        { "clip", { "parallel", "sequential", "duration", "tempo", "meter" } },
+        { "clip", { "par", "seq", "dur", "tempo", "meter" } },
         { "fadein", { "power" } },
         { "fadeout", { "power" } },
         { "bezier", { "out", "in" } }
@@ -120,10 +147,11 @@ error (const Span& s, std::string m, std::string h) {
 std::string
 type_name (Type t) {
     constexpr const char* names[] = {
-        "Number",      "Duration", "Bars",       "Frequency", "BPM",    "CPS",     "Meter",
-        "Grid",        "String",   "Rest",       "Array",     "Tuple",  "Pattern", "Subdivision",
-        "Pattern",     "Clip",     "Sample",     "Voice",     "Effect", "Kit",     "Function",
-        "Constructor", "Signal",   "Transition", "Keypoints"
+        "Number",     "Duration",  "Bars",        "Frequency", "BPM",         "CPS",
+        "Angle",      "Meter",     "Grid",        "String",    "Rest",        "Array",
+        "Tuple",      "Pattern",   "Subdivision", "Pattern",   "Clip",        "Sample",
+        "Voice",      "Effect",    "Kit",         "Function",  "Constructor", "Signal",
+        "Transition", "Keypoints", "Envelope",    "Wavetable", "Cell"
     };
     return names[static_cast<int> (t)];
 }
@@ -160,11 +188,14 @@ duration (Type t) {
 }
 Type
 scalar (V v) {
-    return v->type == Type::curve ? v->items.front()->items[1]->type : v->type;
+    if (v->type == Type::curve)
+        return v->items.front()->items[1]->type;
+    return v->type == Type::signal ? v->dimension : v->type;
 }
 constexpr std::pair<std::string_view, Type> kUnits[] = {
-    { "", Type::number },  { "Hz", Type::hz },     { "ms", Type::seconds }, { "s", Type::seconds },
-    { "bar", Type::bars }, { "bars", Type::bars }, { "bpm", Type::bpm },    { "cps", Type::cps }
+    { "", Type::number },   { "Hz", Type::hz },    { "ms", Type::seconds },
+    { "s", Type::seconds }, { "bar", Type::bars }, { "bars", Type::bars },
+    { "bpm", Type::bpm },   { "cps", Type::cps },  { "rad", Type::radians }
 };
 V
 literal (const Node& n) {
@@ -303,7 +334,8 @@ class Evaluator {
             } catch (Invalid&) {}
         }
         for (auto& [name, n] : env.defs) {
-            if (n->form != Form::function && n->form != Form::effect && n->form != Form::instrument)
+            if (n->form != Form::function && n->form != Form::effect && n->form != Form::inst &&
+                n->form != Form::source && n->form != Form::process)
                 continue;
             try {
                 check_function (
@@ -412,8 +444,15 @@ class Evaluator {
     }
     V
     definition (const Node& n, Scope& env) {
-        if (n.form == Form::assignment)
-            return setting (n.text, n.children[0], env);
+        if (n.form == Form::assignment) {
+            auto v = setting (n.text, n.children[0], env);
+            if (v->type == Type::pattern || v->type == Type::sequence) {
+                auto named     = std::make_shared<Value> (*v);
+                named->binding = n.text;
+                return named;
+            }
+            return v;
+        }
         if (n.form == Form::import)
             return module (n);
         if (n.form == Form::context) {
@@ -434,8 +473,8 @@ class Evaluator {
             if (!names.insert (p.text).second)
                 error (p.span, "duplicate parameter '" + p.text + "'");
         }
-        if (n.form == Form::effect && n.children.size() < 2)
-            error (n.span, "effect requires a signal input");
+        if ((n.form == Form::effect || n.form == Form::process) && n.children.size() < 2)
+            error (n.span, "declaration requires a signal input");
         return std::make_shared<Value> (
             Value{ Type::function, n.span, n.text, 0, {}, {}, &n, &env }
         );
@@ -510,7 +549,12 @@ class Evaluator {
             V v = vals.contains (p.text) ? vals.at (p.text) : def;
             if (!v)
                 error (s, "missing argument '" + p.text + "'");
-            auto t = fx ? scalar (v) : v->type;
+            if (i == 0 && n.form == Form::process) {
+                expect (v, Type::signal, v->span);
+                if (scalar (v) != Type::number)
+                    error (v->span, "expected a dimensionless audio signal");
+            }
+            auto t = fx && v->type == Type::curve ? scalar (v) : v->type;
             if (v->type == Type::function && annotation == "Sound") {
                 v = instantiate (v, s);
                 t = v->type;
@@ -538,11 +582,20 @@ class Evaluator {
         auto out = block (n.children.back(), env);
         if (n.form == Form::function)
             return out;
-        if (out->type != Type::signal && out->type != Type::number && out->type != Type::curve)
+        if (n.form == Form::source || n.form == Form::process) {
+            expect (out, Type::signal, out->span);
+            if (scalar (out) != Type::number)
+                error (out->span, "expected a dimensionless audio signal");
+            return out;
+        }
+        if (fx && scalar (out) != Type::number)
             error (out->span, "expected Signal, found " + type_name (out->type));
-        auto result = std::make_shared<Value> (
-            Value{ fx ? Type::effect : Type::voice, s, n.text, 0, { out }, {} }
-        );
+        if (!fx)
+            expect (out, Type::voice, out->span);
+        auto result =
+            fx ? std::make_shared<Value> (Value{ Type::effect, s, n.text, 0, { out }, {} }) :
+                 std::make_shared<Value> (*out);
+        result->span        = s;
         result->constructor = fn;
         for (auto& key : names)
             result->arguments[key] = env.values.at (key);
@@ -550,7 +603,7 @@ class Evaluator {
     }
     V
     instantiate (V v, const Span& s) {
-        if (v->type == Type::function && v->declaration->form != Form::function)
+        if (v->type == Type::function && v->declaration->form == Form::inst)
             return invoke (v, {}, s);
         return v;
     }
@@ -561,6 +614,10 @@ class Evaluator {
             v.push_back (instantiate (eval (ch, env), ch.span));
         if (collection || n.form == Form::array || n.form == Form::tuple)
             return value (n.form == Form::tuple ? Type::tuple : Type::array, n.span, {}, 0, v);
+        return pattern (n, env, std::move (v));
+    }
+    V
+    pattern (const Node& n, Scope& env, std::vector<V> v) {
         bool sub = n.form == Form::subdivision;
         if (v.empty())
             error (n.span, sub ? "empty subdivision" : "empty pattern", "use [-] for a silent bar");
@@ -588,25 +645,29 @@ class Evaluator {
     }
     V
     calc (const Node& n, V a, V b) {
-        auto op  = n.text;
-        bool sig = a->type == Type::signal || b->type == Type::signal || a->type == Type::curve ||
-                   b->type == Type::curve;
-        if (sig) {
-            for (auto v : { a, b })
-                if (v->type != Type::signal && v->type != Type::curve && v->type != Type::number)
-                    error (v->span, "expected Signal or Number");
-            return value (Type::signal, n.span, op, 0, { a, b });
-        }
-        auto t = a->type;
-        if (t > Type::cps || b->type > Type::cps)
+        auto op   = n.text;
+        bool sig  = a->type == Type::signal || b->type == Type::signal || a->type == Type::curve ||
+                    b->type == Type::curve;
+        auto left = scalar (a), right = scalar (b);
+        if (left > Type::radians || right > Type::radians)
             error (n.span, "expected numeric operands");
+        auto t = left;
         if (op == "+" || op == "-") {
-            if (t != b->type)
+            if (left != right)
                 error (n.span, "incompatible units in arithmetic");
-        } else if (t == Type::number && op == "*")
-            t = b->type;
-        else if (b->type != Type::number)
+        } else if (op == "*" && left == Type::number) {
+            t = right;
+        } else if (op == "/" && left == right) {
+            t = Type::number;
+        } else if (right != Type::number) {
             error (n.span, "expected a dimensionless factor");
+        }
+        if (sig) {
+            auto signal =
+                std::make_shared<Value> (Value{ Type::signal, n.span, op, 0, { a, b }, {} });
+            signal->dimension = t;
+            return signal;
+        }
         if (op == "/" && b->number == 0)
             error (b->span, "division by zero");
         Real x = op == "+" ? a->number + b->number :
@@ -629,7 +690,7 @@ class Evaluator {
                 error (x->span, "invalid time coordinate");
             if (x->type == Type::number && (x->number < 0 || x->number > 1))
                 error (x->span, "relative position must be in [0, 1]");
-            if (y->type > Type::cps)
+            if (y->type > Type::radians)
                 error (y->span, "expected a numeric keypoint value");
             if (points.empty()) {
                 if (x->number != 0)
@@ -674,7 +735,9 @@ class Evaluator {
         if (!parameters)
             error (s, "unknown constructor '" + name + "'");
         bool function = name == "sine" || name == "midi" || name == "perc" || name == "delayed" ||
-                        name == "_path_join";
+                        name == "_path_join" || name == "_sine" || name == "_saw" ||
+                        name == "_triangle" || name == "_pulse" || name == "_lowpass" ||
+                        name == "_grains" || name == "_table_osc";
         if (call != function)
             error (s, function ? "use parentheses for a function" : "use braces for a constructor");
         auto f   = bind (args, *parameters, s);
@@ -693,6 +756,151 @@ class Evaluator {
             auto a = get ("note");
             expect (a, Type::number, a->span);
             return pitch (s, a->number);
+        }
+        auto optional = [&] (const char* key, Type t, Real n) {
+            return f.contains (key) ? f.at (key) : value (t, s, {}, n);
+        };
+        auto dimension = [&] (V v, Type t) {
+            if (scalar (v) != t)
+                error (v->span, "expected " + type_name (t) + ", found " + type_name (scalar (v)));
+            return v;
+        };
+        if (name == "_sine" || name == "_saw" || name == "_triangle" || name == "_pulse") {
+            auto freq = dimension (get ("freq"), Type::hz);
+            if (name == "_sine")
+                return value (
+                    Type::signal,
+                    s,
+                    name,
+                    0,
+                    { freq, dimension (optional ("phase", Type::radians, 0), Type::radians) }
+                );
+            if (name == "_pulse")
+                return value (
+                    Type::signal,
+                    s,
+                    name,
+                    0,
+                    { freq, dimension (optional ("width", Type::number, 0.5), Type::number) }
+                );
+            return value (Type::signal, s, name, 0, { freq });
+        }
+        if (name == "_lowpass") {
+            auto in = get ("input");
+            expect (in, Type::signal, in->span);
+            return value (
+                Type::signal,
+                s,
+                name,
+                0,
+                { dimension (in, Type::number),
+                  dimension (get ("cutoff"), Type::hz),
+                  dimension (optional ("resonance", Type::number, 0.707), Type::number) }
+            );
+        }
+        if (name == "_wavetable") {
+            auto path = get ("path");
+            expect (path, Type::string, path->span);
+            auto wav  = sample (path, path->span, s);
+            auto size = get ("frame_size");
+            expect (size, Type::number, size->span);
+            auto frames = inspect_sample (wav).frames;
+            if (size->number < 2 || size->number > frames ||
+                std::floor (size->number) != size->number ||
+                frames % static_cast<unsigned> (size->number))
+                error (size->span, "frame_size must divide the WAV into whole waves");
+            return value (Type::wavetable, s, wav->name, size->number);
+        }
+        if (name == "_table_osc") {
+            auto table = get ("table");
+            expect (table, Type::wavetable, table->span);
+            return value (
+                Type::signal,
+                s,
+                name,
+                0,
+                { table,
+                  dimension (get ("freq"), Type::hz),
+                  dimension (optional ("position", Type::number, 0), Type::number) }
+            );
+        }
+        if (name == "_grains") {
+            auto wav = get ("sample"), position = optional ("position", Type::number, 0);
+            auto size = get ("size");
+            expect (wav, Type::sample, wav->span);
+            if (scalar (position) != Type::number && scalar (position) != Type::seconds)
+                error (position->span, "expected a position as a fraction or duration");
+            expect (size, Type::seconds, size->span);
+            positive (size);
+            auto density = dimension (get ("density"), Type::hz);
+            auto speed   = dimension (optional ("speed", Type::number, 1), Type::number);
+            if (density->type == Type::hz &&
+                (density->number < 0 || density->number * size->number > 64))
+                error (density->span, "grain density must allow at most 64 overlapping grains");
+            return value (
+                Type::signal,
+                s,
+                name,
+                0,
+                { wav,
+                  position,
+                  value (Type::number, s, {}, scalar (position) == Type::seconds),
+                  size,
+                  density,
+                  speed }
+            );
+        }
+        if (name == "_voice") {
+            auto sig  = dimension (get ("signal"), Type::number);
+            auto gain = dimension (optional ("gain", Type::number, 1), Type::number);
+            for (auto key : { "length", "envelope" }) {
+                if (!f.contains (key))
+                    continue;
+                auto v = f.at (key);
+                if (std::string_view (key) == "length") {
+                    if (!duration (v->type))
+                        error (v->span, "expected a duration for 'length'");
+                    positive (v);
+                } else {
+                    expect (v, Type::envelope, v->span);
+                }
+            }
+            f.erase ("signal");
+            f.erase ("gain");
+            return value (
+                Type::voice,
+                s,
+                {},
+                0,
+                { value (Type::signal, s, "*", 0, { sig, gain }) },
+                f
+            );
+        }
+        if (name == "_adsr") {
+            for (auto [key, fallback] :
+                 { std::pair{ "attack", 0.01 }, { "decay", 0.1 }, { "release", 0.3 } }) {
+                auto v = optional (key, Type::seconds, fallback);
+                expect (v, Type::seconds, v->span);
+                if (v->number < 0)
+                    error (v->span, "duration must be nonnegative");
+                f[key] = v;
+            }
+            auto sustain = optional ("sustain", Type::number, 0.7);
+            expect (sustain, Type::number, sustain->span);
+            if (sustain->number < 0 || sustain->number > 1)
+                error (sustain->span, "sustain must be in [0, 1]");
+            f["sustain"] = sustain;
+            for (auto key : { "attack_shape", "decay_shape", "release_shape" }) {
+                if (f.contains (key))
+                    expect (f.at (key), Type::shape, f.at (key)->span);
+            }
+            return value (Type::envelope, s, {}, 0, {}, f);
+        }
+        if (name == "exponential") {
+            auto curve = optional ("curve", Type::number, 0);
+            expect (curve, Type::number, curve->span);
+            f["curve"] = curve;
+            return value (Type::shape, s, name, 0, {}, f);
         }
         if (name == "sine") {
             auto a = get ("freq");
@@ -730,9 +938,9 @@ class Evaluator {
             return sample (path, path->span, s);
         }
         if (name == "clip") {
-            if (f.contains ("parallel") == f.contains ("sequential"))
-                error (s, "clip requires exactly one of parallel and sequential");
-            auto mode   = f.contains ("parallel") ? "parallel" : "sequential";
+            if (f.contains ("par") == f.contains ("seq"))
+                error (s, "clip requires exactly one of par and seq");
+            auto mode   = f.contains ("par") ? "par" : "seq";
             auto layers = f.at (mode);
             expect (layers, Type::array, layers->span);
             if (layers->items.empty())
@@ -740,8 +948,8 @@ class Evaluator {
             for (auto v : layers->items)
                 if (!playable (v->type))
                     error (v->span, "expected a playable layer");
-            if (f.contains ("duration")) {
-                auto d = f.at ("duration");
+            if (f.contains ("dur")) {
+                auto d = f.at ("dur");
                 if (!duration (d->type))
                     error (d->span, "expected a duration");
                 positive (d);
@@ -795,19 +1003,25 @@ class Evaluator {
             bool  property =
                 !call &&
                 (playable (fn->type) ||
-                 (fn->type == Type::function && fn->declaration->form == Form::instrument) ||
+                 (fn->type == Type::function && fn->declaration->form == Form::inst) ||
                  (fn->type == Type::builtin && (fn->name == "sample" || fn->name == "clip")));
             bool list =
-                (property && key == "effects") || ((fn->name == "clip" || fn->type == Type::clip) &&
-                                                   (key == "parallel" || key == "sequential"));
+                (property && key == "effects") ||
+                ((fn->name == "clip" || fn->type == Type::clip) && (key == "par" || key == "seq"));
             auto v = list && x.form == Form::list ? sequence (x, env, true) : setting (key, x, env);
-            if (property && (key == "effects" || key == "length" || key == "stretch")) {
+            if (property &&
+                (key == "effects" || key == "length" || key == "stretch" || key == "gate")) {
                 if (!props.emplace (key, v).second)
                     error (arg.span, "duplicate field '" + key + "'");
                 if (key == "effects") {
                     expect (v, Type::array, x.span);
                     for (auto e : v->items)
                         expect (e, Type::effect, e->span);
+                } else if (key == "gate") {
+                    if (v->type != Type::gate_cell && v->type != Type::seconds)
+                        error (v->span, "expected a duration in seconds or cell for 'gate'");
+                    if (v->type == Type::seconds && v->number < 0)
+                        error (v->span, "gate must be nonnegative");
                 } else if (!duration (v->type))
                     error (
                         x.span,
@@ -824,7 +1038,8 @@ class Evaluator {
         }
         V out;
         if (fn->type == Type::function) {
-            if (call != (fn->declaration->form == Form::function))
+            if (call !=
+                (fn->declaration->form != Form::inst && fn->declaration->form != Form::effect))
                 error (
                     n.span,
                     call ? "use braces for an instrument or effect" :
@@ -833,7 +1048,18 @@ class Evaluator {
             out = invoke (fn, args, n.span);
         } else if (fn->type == Type::builtin || fn->type == Type::shape)
             out = builtin (fn, args, n.span, call);
-        else if (!call && fn->constructor && !args.empty()) {
+        else if (!call && fn->type == Type::envelope) {
+            auto fields   = fn->fields;
+            auto supplied = bind (args, *native_parameters ("_adsr"), n.span);
+            for (auto& [key, v] : supplied)
+                fields[key] = v;
+            out = builtin (
+                value (Type::builtin, n.span, "_adsr"),
+                Arguments (fields.begin(), fields.end()),
+                n.span,
+                false
+            );
+        } else if (!call && fn->constructor && !args.empty()) {
             auto&                    d = *fn->constructor->declaration;
             std::vector<std::string> names;
             for (size_t i = d.form == Form::effect ? 1 : 0; i + 1 < d.children.size(); ++i)
@@ -843,7 +1069,7 @@ class Evaluator {
             for (auto& [k, v] : supplied)
                 saved[k] = v;
             out = invoke (fn->constructor, Arguments (saved.begin(), saved.end()), n.span);
-            for (auto& [k, v] : fn->fields)
+            for (auto& [k, v] : fn->overrides)
                 props.try_emplace (k, v);
         } else if (!call && fn->type == Type::clip && !args.empty()) {
             auto saved = fn->fields;
@@ -856,10 +1082,10 @@ class Evaluator {
             for (auto& [key, v] : args) {
                 if (key.empty() || !seen.insert (key).second)
                     error (v->span, "expected a unique named clip field");
-                if (key == "parallel")
-                    saved.erase ("sequential");
-                else if (key == "sequential")
-                    saved.erase ("parallel");
+                if (key == "par")
+                    saved.erase ("seq");
+                else if (key == "seq")
+                    saved.erase ("par");
                 saved[key] = v;
             }
             out = builtin (
@@ -879,9 +1105,12 @@ class Evaluator {
         auto copy  = std::make_shared<Value> (*out);
         copy->span = n.span;
         for (auto& [k, v] : props) {
+            if (k == "gate" && (out->type != Type::voice || !out->fields.contains ("envelope")))
+                error (v->span, "gate requires a voice with an ADSR envelope");
             if (k == "stretch" && out->type != Type::pattern && out->type != Type::sequence)
                 error (v->span, "stretch requires a pattern");
-            copy->fields[k] = v;
+            copy->fields[k]    = v;
+            copy->overrides[k] = v;
         }
         return copy;
     }
@@ -903,7 +1132,7 @@ class Evaluator {
                 return sequence (n, env);
             case Form::unary: {
                 auto v = eval (n.children[0], env);
-                if (v->type > Type::cps)
+                if (v->type > Type::radians)
                     error (n.span, "expected a number");
                 return value (v->type, n.span, {}, -v->number);
             }
@@ -950,8 +1179,11 @@ public:
         try {
             auto& native = scope (nullptr);
             for (auto [name, t] : kNative) {
-                native.values[std::string (name)] =
-                    value (t, s, std::string (t == Type::shape ? name.substr (1) : name));
+                native.values[std::string (name)] = value (
+                    t,
+                    s,
+                    std::string (t == Type::shape || name == "_perc" ? name.substr (1) : name)
+                );
             }
             base_         = &native;
             auto prelude  = load (library_directory() / "prelude.sona", s, &native);
@@ -975,7 +1207,12 @@ public:
                     auto layers = sequence (e, env, true);
                     if (layers->items.empty())
                         error (e.span, "empty play list");
-                    root = value (Type::clip, e.span, "parallel", 0, layers->items);
+                    if (std::ranges::any_of (layers->items, [] (V v) {
+                            return v->type == Type::rest || v->type == Type::subdivision;
+                        }))
+                        root = pattern (e, env, layers->items);
+                    else
+                        root = value (Type::clip, e.span, "par", 0, layers->items);
                 } else
                     root = instantiate (eval (e, env), e.span);
                 auto t = resolve (env, "tempo", n.span), m = resolve (env, "meter", n.span);
@@ -984,7 +1221,8 @@ public:
                 expect (m, Type::meter, n.span);
                 result_.composition = arrange (
                     root,
-                    { t->number, t->type == Type::cps, m->items[0]->number, m->items[1]->number }
+                    { t->number, t->type == Type::cps, m->items[0]->number, m->items[1]->number },
+                    result_.warnings
                 );
             }
         } catch (const Diagnostic& d) {

@@ -83,7 +83,7 @@ def check_install(prefix, work):
             (work / "layout.sona").write_text(
                 f"import drums::{bank} as box\n"
                 f"with box as verse {{ beat = [{names}] }}\n"
-                "play clip { parallel = [verse::beat], duration = 1_bar }\n"
+                "play clip { par = [verse::beat], dur = 1_bar }\n"
             )
             run("sona", "--render", "layout.wav", "layout.sona")
             hits.append((work / "layout.wav").read_bytes()[44:])

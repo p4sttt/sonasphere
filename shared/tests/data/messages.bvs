@@ -1,5 +1,5 @@
-hello/1 major=0 minor=2 catalog_hash=0x6f74821a856543ae requested_client=0 events=n_end,late name=sona
-welcome/2 major=0 minor=2 catalog_hash=0x6f74821a856543ae client_id=1 id_base=0x01000000 id_count=16777216 sample_rate=48000 block_size=64 out_channels=2 in_channels=0 audio_buses=16 control_buses=16 max_buffers=1024 output_latency_ns=8000000 late_tolerance_ns=50000000 max_message=65536 server_now_ns=1234567890 server=bitvmd
+hello/1 major=0 minor=3 catalog_hash=0x5db3d7aa59c326da requested_client=0 events=n_end,late name=sona
+welcome/2 major=0 minor=3 catalog_hash=0x5db3d7aa59c326da client_id=1 id_base=0x01000000 id_count=16777216 sample_rate=48000 block_size=64 out_channels=2 in_channels=0 audio_buses=16 control_buses=16 max_buffers=1024 output_latency_ns=8000000 late_tolerance_ns=50000000 max_message=65536 server_now_ns=1234567890 server=bitvmd
 reject/3 code=version msg="catalog mismatch"
 call/4 status
 reply/5 def.load ok def=1

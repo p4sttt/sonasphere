@@ -11,7 +11,7 @@ using namespace bitvm::proto::testing;
 // the pinned hash: a catalog change must update this value, data/catalog.golden and the
 // protocol minor version together (docs/protocol.md section 14)
 TEST (CatalogHash, PinnedValue) {
-    EXPECT_EQ (catalog_hash(), 0x6f74821a856543aeULL) << "text:\n" << catalog_text();
+    EXPECT_EQ (catalog_hash(), 0x5db3d7aa59c326daULL) << "text:\n" << catalog_text();
 }
 
 TEST (CatalogHash, CanonicalTextMatchesGolden) {
@@ -35,9 +35,10 @@ TEST (CatalogHash, HashIsFnv1aOfTheText) {
 
 TEST (CatalogContents, CurrentUnits) {
     const std::set<std::string_view> expected = {
-        "add", "sub", "mul",     "div",     "sin_osc",   "env_perc",    "env_asr",
-        "out", "in",  "saw_osc", "tri_osc", "pulse_osc", "white_noise", "env_adsr",
-        "lpf", "hpf", "delay",   "reverb",  "pan2",      "play_buf"
+        "add",     "sub",    "mul",       "div",       "sin_osc",   "env_perc",    "env_asr",
+        "out",     "in",     "saw_osc",   "tri_osc",   "pulse_osc", "white_noise", "env_adsr",
+        "lpf",     "hpf",    "delay",     "reverb",    "pan2",      "play_buf",    "sin_pm",
+        "res_lpf", "grains", "table_osc", "voice_adsr"
     };
     std::set<std::string_view> actual;
     for (const auto& u : catalog()) {

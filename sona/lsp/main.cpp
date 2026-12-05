@@ -92,9 +92,13 @@ class Server {
             auto        evaluated =
                 program.errors.empty() ? evaluate (program.statements, buffers_) : Evaluation{};
             auto diagnostics = Json::array();
-            for (const auto& d : program.errors.empty() ? evaluated.errors : program.errors) {
+            auto messages = program.errors.empty() ? std::move (evaluated.errors) : program.errors;
+            messages.insert (messages.end(), evaluated.warnings.begin(), evaluated.warnings.end());
+            for (const auto& d : messages) {
                 auto span = d.span;
                 auto msg  = d.message;
+                if (!d.note.empty())
+                    msg += "\n" + d.note;
                 if (!d.help.empty())
                     msg += "\n" + d.help;
                 if (span.source->path != doc.path) {
@@ -116,7 +120,7 @@ class Server {
                 diagnostics.append (
                     { { "range", range (span) },
                       { "message", msg },
-                      { "severity", 1 },
+                      { "severity", d.warning ? 2 : 1 },
                       { "source", "sona" } }
                 );
             }

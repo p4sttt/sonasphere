@@ -1,5 +1,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <filesystem>
@@ -22,9 +23,12 @@ bool
 report (const std::vector<Diagnostic>& diagnostics, const Player* player = nullptr) {
     for (auto& d : diagnostics)
         std::cerr << d.format() << '\n';
-    if (!diagnostics.empty() && player && player->playing())
+    const auto failed = std::ranges::any_of (diagnostics, [] (const auto& d) {
+        return !d.warning;
+    });
+    if (failed && player && player->playing())
         std::cerr << "Previous version is still playing.\n";
-    return diagnostics.empty();
+    return !failed;
 }
 bool
 player_errors (Player& player) {
@@ -163,6 +167,7 @@ main (int argc, char** argv) {
         auto result = evaluate (program.statements);
         if (!report (result.errors))
             return 1;
+        report (result.warnings);
         if (!result.composition) {
             std::cerr << "error: no composition to render; add a top-level play\n";
             return 1;

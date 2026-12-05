@@ -16,8 +16,9 @@ struct Binding {
 };
 bool
 declares (const Node& n) {
-    return n.form == Form::function || n.form == Form::instrument || n.form == Form::effect ||
-           n.form == Form::assignment || n.form == Form::context || n.form == Form::import;
+    return n.form == Form::function || n.form == Form::source || n.form == Form::process ||
+           n.form == Form::inst || n.form == Form::effect || n.form == Form::assignment ||
+           n.form == Form::context || n.form == Form::import;
 }
 bool
 contains (const Span& span, size_t at) {
@@ -40,8 +41,10 @@ int
 kind (const Binding& b) {
     if (b.node) {
         switch (b.node->form) {
-            case Form::instrument:
+            case Form::inst:
             case Form::effect:
+            case Form::source:
+            case Form::process:
             case Form::function:
                 return 3;
             case Form::import:
@@ -179,7 +182,9 @@ class Lookup {
         if (keywords)
             for (auto word : { "fn",
                                "effect",
-                               "instrument",
+                               "inst",
+                               "source",
+                               "process",
                                "import",
                                "as",
                                "play",
@@ -223,7 +228,7 @@ class Lookup {
         bool
         playable () const {
             return pattern() || binding.native == "clip" || binding.native == "sample" ||
-                   (binding.node && binding.node->form == Form::instrument);
+                   (binding.node && binding.node->form == Form::inst);
         }
     };
     Origin
@@ -259,10 +264,11 @@ class Lookup {
         const bool                                       braces = call.form == Form::construct;
         if (b.node) {
             const auto& decl = *b.node;
-            if (decl.form == Form::instrument || decl.form == Form::effect ||
-                decl.form == Form::function) {
-                if (braces == (decl.form == Form::function) ||
-                    (applied && decl.form == Form::function))
+            if (decl.form == Form::inst || decl.form == Form::effect ||
+                decl.form == Form::function || decl.form == Form::source ||
+                decl.form == Form::process) {
+                const bool function = decl.form != Form::inst && decl.form != Form::effect;
+                if (braces == function || (applied && function))
                     return;
                 for (size_t i = decl.form == Form::effect ? 1 : 0; i + 1 < decl.children.size();
                      ++i) {
@@ -272,10 +278,12 @@ class Lookup {
             }
         } else {
             auto name = b.native;
-            if (name == "_fadein" || name == "_fadeout")
+            if (name == "_fadein" || name == "_fadeout" || name == "_perc")
                 name.remove_prefix (1);
             const bool constructor = name == "clip" || name == "sample" || name == "fadein" ||
-                                     name == "fadeout" || name == "bezier";
+                                     name == "fadeout" || name == "bezier" ||
+                                     name == "exponential" || name == "_voice" || name == "_adsr" ||
+                                     name == "_wavetable";
             if (constructor == braces &&
                 (!applied || name == "clip" || name == "fadein" || name == "fadeout"))
                 if (auto names = native_parameters (name))
@@ -396,7 +404,8 @@ class Lookup {
             return;
         }
         if (n.form == Form::block || is_kit (n, env) || n.form == Form::function ||
-            n.form == Form::instrument || n.form == Form::effect) {
+            n.form == Form::inst || n.form == Form::effect || n.form == Form::source ||
+            n.form == Form::process) {
             const Env* local = &env;
             for (const auto& ch : n.children) {
                 if (contains (ch.span, at_)) {

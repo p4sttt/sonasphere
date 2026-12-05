@@ -168,14 +168,14 @@ TEST_F (LiveSession, EffectOrderAndCurvesReachTheAudioThread) {
     {
         Player player (options_);
         Editor editor (player);
-        auto   parsed = parse ({ "<repl>", R"(instrument dc() { ret 0.2 }
+        auto   parsed = parse ({ "<repl>", R"(inst dc() { ret _voice { signal = 0.2 } }
 effect plus(input) { ret input + 0.1 }
 effect times(input, gain=2) { ret input * gain }
 a=dc { effects=[plus {},times {}],length=100_ms }
 b=dc { effects=[times {},plus {}],length=100_ms }
 c=dc { effects=[times {gain=keypoints [(0_s,0),(0.1_s,1,fadein),(0.2_s,0,fadeout)]}], length=200_ms }
 d=dc { effects=[times {gain=keypoints [(0_s,0),(5_ms,1,bezier {out=(0.333333333,0),in=(0.666666667,0)})]}],length=5_ms }
-play clip { sequential=[a,b,c,d] })" });
+play clip { seq=[a,b,c,d] })" });
         auto   errors = editor.apply (parsed);
         for (auto& d : errors)
             ADD_FAILURE() << d.format();
@@ -217,14 +217,14 @@ TEST_F (LiveSession, NestedClipCutsItsInputAndAnOuterEchoRingsOverTheNextSection
     {
         Player player (options_);
         Editor editor (player);
-        auto   p      = parse ({ "<repl>", R"(instrument dc() { ret 0.2 }
+        auto   p      = parse ({ "<repl>", R"(inst dc() { ret _voice { signal = 0.2 } }
 p=[dc {length=40_ms}]
 wet=p {effects=[echo {delay=100_ms,wet=0.5}]}
-tight=clip {parallel=[wet],duration=50_ms}
-dry=clip {parallel=[p],duration=50_ms}
+tight=clip {par=[wet],dur=50_ms}
+dry=clip {par=[p],dur=50_ms}
 ringing=dry {effects=[echo {delay=100_ms,wet=0.5}]}
-silence=clip {parallel=[[-]],duration=150_ms}
-play clip {sequential=[tight,silence,ringing,dry]})" });
+silence=clip {par=[[-]],dur=150_ms}
+play clip {seq=[tight,silence,ringing,dry]})" });
         auto   errors = editor.apply (p);
         for (auto& d : errors)
             ADD_FAILURE() << d.format();
@@ -283,7 +283,7 @@ TEST_F (LiveSession, SampleInstancesOverlapAndKeepTheirStereoChannels) {
         auto   p = parse (
             { dir_ / "set.sona",
               "hit=sample {\"note.wav\"}\ntempo=10_cps\np=[hit,hit]\nplay clip "
-              "{parallel=[p],length=140_ms,duration=150_ms}" }
+              "{par=[p],length=140_ms,dur=150_ms}" }
         );
         auto errors = editor.apply (p);
         for (auto& d : errors)

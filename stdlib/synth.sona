@@ -1,0 +1,22 @@
+sine = _sine
+saw = _saw
+triangle = _triangle
+pulse = _pulse
+perc = _perc
+lowpass = _lowpass
+grains = _grains
+wavetable = _wavetable
+table_osc = _table_osc
+voice = _voice
+adsr = _adsr
+
+env = kit {
+    sqrt = _fadein { power = 0.5 },
+    exp_fast = exponential { curve = -4 },
+    pluck = adsr { attack = 2_ms, decay = 90_ms, decay_shape = exp_fast,
+                   sustain = 0, release = 20_ms },
+    keys = adsr { attack = 5_ms, decay = 180_ms, decay_shape = exp_fast,
+                  sustain = 0.45, release = 120_ms, release_shape = exp_fast },
+    pad = adsr { attack = 400_ms, attack_shape = bezier { out = (0.4, 0), in = (0.6, 1) },
+                 decay = 300_ms, sustain = 0.8, release = 900_ms, release_shape = exp_fast }
+}

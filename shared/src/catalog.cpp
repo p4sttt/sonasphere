@@ -179,7 +179,64 @@ constexpr InputSpec kPlayInputs[] = {
     { "done", false, 0.0F, InputRead::ir },
 };
 
+constexpr InputSpec kPhaseOscInputs[] = {
+    { "freq", true, 0.0F, InputRead::unit },
+    { "phase", false, 0.0F, InputRead::unit },
+};
+constexpr InputSpec kResonantFilterInputs[] = {
+    { "signal", true, 0.0F, InputRead::unit },
+    { "cutoff", true, 0.0F, InputRead::unit },
+    { "resonance", false, 0.707F, InputRead::unit },
+};
+constexpr InputSpec kGrainInputs[] = {
+    { "buf", true, 0.0F, InputRead::ir },
+    { "position", true, 0.0F, InputRead::unit },
+    { "seconds_position", false, 0.0F, InputRead::ir },
+    { "size", true, 0.0F, InputRead::ir },
+    { "density", true, 0.0F, InputRead::unit },
+    { "speed", false, 1.0F, InputRead::unit },
+};
+constexpr InputSpec kTableInputs[] = {
+    { "buf", true, 0.0F, InputRead::ir },
+    { "frame_size", true, 0.0F, InputRead::ir },
+    { "freq", true, 0.0F, InputRead::unit },
+    { "position", false, 0.0F, InputRead::unit },
+};
+constexpr InputSpec kVoiceAdsrInputs[] = {
+    { "gate_seconds", true, 0.0F, InputRead::ir },
+    { "attack", true, 0.0F, InputRead::ir },
+    { "decay", true, 0.0F, InputRead::ir },
+    { "sustain", true, 0.0F, InputRead::ir },
+    { "release", true, 0.0F, InputRead::ir },
+    { "attack_shape", true, 0.0F, InputRead::ir },
+    { "attack_a", true, 0.0F, InputRead::ir },
+    { "attack_b", true, 0.0F, InputRead::ir },
+    { "attack_c", true, 0.0F, InputRead::ir },
+    { "attack_d", true, 0.0F, InputRead::ir },
+    { "decay_shape", true, 0.0F, InputRead::ir },
+    { "decay_a", true, 0.0F, InputRead::ir },
+    { "decay_b", true, 0.0F, InputRead::ir },
+    { "decay_c", true, 0.0F, InputRead::ir },
+    { "decay_d", true, 0.0F, InputRead::ir },
+    { "release_shape", true, 0.0F, InputRead::ir },
+    { "release_a", true, 0.0F, InputRead::ir },
+    { "release_b", true, 0.0F, InputRead::ir },
+    { "release_c", true, 0.0F, InputRead::ir },
+    { "release_d", true, 0.0F, InputRead::ir },
+};
+
 constexpr std::array kUnits = {
+    UnitSpec{ "sin_pm", kAr, kPhaseOscInputs, std::nullopt, 1, 1, false,
+              "sine with audio-rate phase displacement in radians" },
+    UnitSpec{ "res_lpf", kAr, kResonantFilterInputs, std::nullopt, 1, 1, false,
+              "two-pole low-pass filter with Q" },
+    UnitSpec{ "grains", kAr, kGrainInputs, std::nullopt, 1, 1, false,
+              "overlapping Hann-windowed grains from a sample buffer" },
+    UnitSpec{ "table_osc", kAr, kTableInputs, std::nullopt, 1, 1, false,
+              "phase-continuous interpolated wavetable oscillator" },
+    UnitSpec{ "voice_adsr", kAr, kVoiceAdsrInputs, std::nullopt, 1, 1, false,
+              "timed ADSR with independent segment shapes" },
+
     UnitSpec{
         /* name: */        "add",
         /* rates: */       kIr | kKr | kAr,

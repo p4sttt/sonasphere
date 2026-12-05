@@ -20,6 +20,8 @@ struct Span {
 struct Diagnostic {
     Span        span;
     std::string message, help;
+    bool        warning = false;
+    std::string note{};
     std::string format () const;
 };
 enum class Form {
@@ -41,7 +43,9 @@ enum class Form {
     parameter,
     assignment,
     function,
-    instrument,
+    inst,
+    source,
+    process,
     effect,
     context,
     with,
@@ -96,6 +100,7 @@ struct Evaluation {
     std::shared_ptr<const Composition> composition;
     std::vector<Diagnostic>            errors;
     std::vector<ResourceUse>           resources{};
+    std::vector<Diagnostic>            warnings{};
 };
 using SourceBuffers = std::map<std::filesystem::path, std::string>;
 std::filesystem::path             source_path (const std::filesystem::path& path);

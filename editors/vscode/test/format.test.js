@@ -12,12 +12,12 @@ test('format the clip and the surrounding document when only one track is a bare
     const input = [
         'with boom_bap as kit {', '   low=[bd, -]', ' metal=clip {  ',
         '  [hh,sub { hh,hh }] , ', ' echo   ', '        }', '}', 'play clip { ',
-        ' parallel=[kit::low,kit::metal], ', '}'
+        ' par=[kit::low,kit::metal], ', '}'
     ].join('\n');
     const result = [
         'with boom_bap as kit {', '    low   = [bd, -]', '    metal = clip {',
         '        [hh, sub { hh, hh }],', '        echo', '    }', '}', 'play clip {',
-        '    parallel = [kit::low, kit::metal],', '}'
+        '    par = [kit::low, kit::metal],', '}'
     ].join('\n');
     assert.equal(formatted(input), result);
     assert.equal(formatted(result), result);
@@ -33,7 +33,7 @@ test('align cells with modifiers, a nested subdivision, and a trailing comment',
 test('space arithmetic without splitting notes, rests, or negative operands', () => {
     const cases = [
         ['meter = 3/ 5', 'meter = 3 / 5'],
-        ['play clip { meter=3/4, duration=1_bar/2 }', 'play clip { meter = 3 / 4, duration = 1_bar / 2 }'],
+        ['play clip { meter=3/4, dur=1_bar/2 }', 'play clip { meter = 3 / 4, dur = 1_bar / 2 }'],
         ['steps=[C-1,C#-1,Bb-1,-,-2,a-b,2*-3]', 'steps = [C-1, C#-1, Bb-1, -, -2, a - b, 2 * -3]'],
         ['ret -1+(3/2)*gain', 'ret -1 + (3 / 2) * gain'],
         ['x=a/* x/y */-1 // 3/ 4', 'x = a/* x/y */ - 1 // 3/ 4'],

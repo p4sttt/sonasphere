@@ -177,7 +177,7 @@ TEST_F (LiveSession, EditingAndIdleInterruptsDuringPlayback) {
     };
     ReplTerminal tty;
     ASSERT_NO_FATAL_FAILURE (tty.start());
-    tty.send ("instrument dc() {ret 0.01}\np = [dc]\nplay p\n");
+    tty.send ("inst dc() {ret _voice { signal = 0.01 }}\np = [dc]\nplay p\n");
     ASSERT_TRUE (tty.expect ("sona> "));
     ASSERT_TRUE (tty.expect ("sona> "));
     ASSERT_TRUE (tty.expect ("sona> "));

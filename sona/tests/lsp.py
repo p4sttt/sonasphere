@@ -104,7 +104,7 @@ class LanguageServer(unittest.TestCase):
             self.assertEqual(results["param"]["range"], {"start": pos(0, 8), "end": pos(0, 9)})
             self.assertEqual(results["local"], {"uri": uri, "range": {"start": pos(1, 2), "end": pos(1, 7)}})
             self.assertTrue(results["tone"]["uri"].endswith("/prelude.sona"))
-            self.assertEqual(results["tone"]["range"]["start"]["character"], 11)
+            self.assertEqual(results["tone"]["range"]["start"]["character"], 5)
             labels = lambda key: {item["label"] for item in results[key]}
             self.assertTrue({"v", "local", "tone", "half"} <= labels("inside"))
             self.assertFalse({"v", "local"} & labels("top"))
@@ -143,7 +143,7 @@ class LanguageServer(unittest.TestCase):
             response, _ = c.run(folder)
             items = {key: {x["label"]: x for x in response[key]} for key in examples}
             props = lambda key: {k for k, v in items[key].items() if v["kind"] == 5}
-            self.assertEqual(props("clip"), {"parallel", "sequential", "duration", "tempo", "meter", "effects", "length"})
+            self.assertEqual(props("clip"), {"par", "seq", "dur", "tempo", "meter", "effects", "length"})
             self.assertTrue({"echo", "rack::distortion", "widen", "room"} <= items["effects"].keys())
             self.assertNotIn("tone", items["effects"])
             self.assertEqual(items["effects"]["room"]["insertText"], "room")
@@ -159,6 +159,31 @@ class LanguageServer(unittest.TestCase):
             self.assertEqual(props("pattern"), {"length", "effects", "stretch"})
             self.assertNotIn("wet", props("value"))
             self.assertNotIn("wet", props("shadow"))
+
+    def test_synth_imports_and_source_parameters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            uri = (folder / "patch.sona").as_uri()
+            c = Conversation()
+            c.open(uri, "")
+            preface = ("import synth as s\n"
+                       "source pair(freq, phase = 1_rad) { ret s::sine(freq, phase = phase) }\n")
+            snippets = {
+                "qualified": "x = s::|",
+                "oscillator": "x = s::sine(220_Hz, |)",
+                "source": "x = pair(220_Hz, |)",
+                "voice": "x = s::voice { | }",
+            }
+            for version, (key, snippet) in enumerate(snippets.items(), 2):
+                left, right = (preface + snippet).split("|")
+                c.change(uri, version, {"text": left + right})
+                c.at("completion", key, uri, left.count("\n"), size(left.split("\n")[-1]))
+            responses, _ = c.run(folder)
+            labels = {key: {item["label"] for item in responses[key]} for key in snippets}
+            self.assertTrue({"sine", "grains", "wavetable", "env"} <= labels["qualified"])
+            self.assertIn("phase", labels["oscillator"])
+            self.assertIn("phase", labels["source"])
+            self.assertTrue({"signal", "envelope", "gain", "length"} <= labels["voice"])
 
     def test_effect_catalog_import_edit(self):
         with tempfile.TemporaryDirectory() as tmp:

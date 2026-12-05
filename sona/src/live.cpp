@@ -312,6 +312,6 @@ Editor::apply (const Program& p, bool replace_all) {
         return n.form == Form::play;
     });
     definitions_ = std::move (next);
-    return {};
+    return std::move (result.warnings);
 }
 }  // namespace sona::lang

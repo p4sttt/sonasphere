@@ -109,7 +109,7 @@ render (const Composition& composition, const fs::path& output) {
     auto end = composition.end();
     if (!end)
         return std::unexpected (
-            "composition has no finite end; set a clip duration or an outer length"
+            "composition has no finite end; set 'dur' on the clip or an outer 'length'"
         );
     if (*end > 86400LL * 1000000000)
         return std::unexpected ("render duration exceeds 86400 seconds");

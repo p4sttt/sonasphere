@@ -18,7 +18,7 @@ using NodeId = std::uint32_t;
 
 inline constexpr std::uint32_t kMagic        = 0x504D5642;  ///< bytes b v m p
 inline constexpr std::uint16_t kVersionMajor = 0;
-inline constexpr std::uint16_t kVersionMinor = 2;
+inline constexpr std::uint16_t kVersionMinor = 3;
 
 inline constexpr std::size_t   kHeaderSize    = 12;
 inline constexpr std::size_t   kMaxMessage    = 65536;

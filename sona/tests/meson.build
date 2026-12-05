@@ -27,3 +27,11 @@ if midi_deps.length() > 0
     suite: 'sona', is_parallel: false,
   )
 endif
+
+if sndfile_dep.found()
+  test(
+    'synth', find_program('python3'),
+    args: [files('synth.py'), sona_cli, files('../../docs/language.md'), daemon],
+    suite: 'sona', depends: renderer,
+  )
+endif

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -43,6 +44,11 @@ private:
         mul,
         div,
         sin_osc,
+        sin_pm,
+        res_lpf,
+        grains,
+        table_osc,
+        voice_adsr,
         saw_osc,
         tri_osc,
         pulse_osc,
@@ -76,12 +82,14 @@ private:
         std::uint8_t  output_count;
     };
 
-    proto::GraphDef    graph_;
-    std::vector<Input> inputs_;
-    std::vector<Unit>  units_;
-    std::uint32_t      delays_       = 0;
-    std::uint32_t      reverbs_      = 0;
-    std::uint32_t      output_count_ = 0;
+    proto::GraphDef             graph_;
+    std::vector<Input>          inputs_;
+    std::vector<Unit>           units_;
+    [[nodiscard]] std::uint64_t delay_reverb_bytes (std::uint32_t sample_rate) const noexcept;
+    std::uint32_t               grain_units_  = 0;
+    std::uint32_t               delays_       = 0;
+    std::uint32_t               reverbs_      = 0;
+    std::uint32_t               output_count_ = 0;
 };
 
 /// @brief all mutable graph storage, allocated on the control thread.
@@ -103,6 +111,7 @@ public:
     [[nodiscard]] bool process (Buses& buses, std::uint16_t offset) noexcept;
 
 private:
+    friend class CompiledGraph;
     struct Parameter {
         double        value     = 0;
         double        target    = 0;
@@ -117,6 +126,14 @@ private:
         finished
     };
 
+    struct Grain {
+        double position = 0, step = 0, age = 0;
+    };
+    static constexpr std::size_t kMaxGrains = 64;
+    struct GrainBank {
+        std::array<Grain, kMaxGrains> grains{};
+        std::size_t                   count = 0;
+    };
     struct State {
         std::size_t   effect_offset   = 0;
         std::uint64_t generation      = 0;
@@ -134,6 +151,9 @@ private:
         bool          done            = false;
     };
 
+    const SampleView* synth_buffer (State&, float id) const noexcept;
+    float             render_grains (State&, const float* args) noexcept;
+    float             render_table (State&, const float* args) noexcept;
     void play_buffer (State& state, const float* args, std::span<float> channels) noexcept;
     void prepare_inputs (std::size_t index) noexcept;
     void evaluate (std::size_t index, Buses* buses, std::uint16_t offset) noexcept;
@@ -148,6 +168,7 @@ private:
     std::vector<float>                   first_outputs_;
     std::vector<State>                   states_;
     std::span<const SampleView>          buffers_;
+    std::vector<GrainBank>               grain_banks_;
     ReverbLayout                         reverb_;
     std::vector<float>                   effect_memory_;
     std::uint64_t                        active_frames_    = 0;

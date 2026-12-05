@@ -7,7 +7,7 @@ fn broken(kit_name: Kit) {
     ret with kit_name {
         drums = [bd, sub { -, bd }, sd, sub { -, sd }, sub { bd, bd }, -, sd, snare_rush]
         hats = [hh, sub { hh, hh }, hh, oh, hh, sub { -, hh }, oh, hat_roll]
-        ret clip { parallel = [drums, hats], duration = 2_bars }
+        ret clip { par = [drums, hats], dur = 2_bars }
     }
 }
 
@@ -15,4 +15,4 @@ first = broken(drums::round)
 second = broken(drums::snap) {
     effects = [fx::distortion { drive = 2.4, gain = 0.68 }, echo { 78_ms, wet = 0.16 }, fx::reverb {}]
 }
-play clip { sequential = [first, second] }
+play clip { seq = [first, second] }

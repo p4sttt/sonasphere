@@ -1,3 +1,5 @@
+import synth as synth_dsp
+
 tempo = 0.5_cps
 meter = 4/4
 
@@ -5,8 +7,8 @@ effect quieter(input, gain = 0.5) {
     ret input * gain
 }
 
-instrument pluck(freq = 110_Hz) {
-    ret sine(freq) * perc(5_ms, 180_ms) * 0.25
+inst pluck(freq = 110_Hz) {
+    ret synth_dsp::voice { signal = synth_dsp::sine(freq) * synth_dsp::perc(5_ms, 180_ms) * 0.25 }
 }
 
 low = pluck { 110_Hz }
@@ -16,8 +18,8 @@ tick = pluck { 880_Hz, length = 50_ms }
 bass = [low, -, high, -]
 pulse = [tick, tick, tick, tick]
 song = clip {
-    parallel = [bass, pulse],
-    duration = 2_bars,
+    par = [bass, pulse],
+    dur = 2_bars,
     effects = [quieter { gain = 0.8 }]
 }
 

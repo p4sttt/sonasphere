@@ -169,7 +169,7 @@ canonical_samples () {
     add (
         Hello{ kVersionMajor,
                kVersionMinor,
-               0x6f74821a856543aeULL,
+               0x5db3d7aa59c326daULL,
                0,
                kEventNEnd | kEventLate,
                "sona" }
@@ -177,7 +177,7 @@ canonical_samples () {
     add (
         Welcome{ kVersionMajor,
                  kVersionMinor,
-                 0x6f74821a856543aeULL,
+                 0x5db3d7aa59c326daULL,
                  1,
                  0x01000000,
                  kClientIdSize,

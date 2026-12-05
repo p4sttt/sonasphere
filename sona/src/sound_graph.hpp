@@ -16,6 +16,7 @@ struct BuiltSound {
 struct SampleInfo {
     Real     seconds;
     unsigned channels;
+    unsigned frames;
 };
 Real       effect_end (V owner, Real input_end);
 SampleInfo inspect_sample (V sample);
@@ -26,6 +27,7 @@ BuiltSound build_sound (
     std::optional<size_t> input,
     Real                  source_end,
     Real                  reference,
-    Real                  bar
+    Real                  bar,
+    Real                  gate = 0
 );
 }  // namespace sona::lang

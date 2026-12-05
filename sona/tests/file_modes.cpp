@@ -139,17 +139,17 @@ TEST_F (LiveSession, OfflineFirstFileHasEightAttacksAndFinalSilence) {
 
 TEST_F (LiveSession, OfflineTailOverlapsNextSectionAndSurvivesItsEnd) {
     auto        src = dir_ / "music.sona", wav = dir_ / "out.wav";
-    std::string defs = R"(instrument dc() { ret 0.2 }
+    std::string defs = R"(inst dc() { ret _voice { signal = 0.2 } }
 p=[dc {length=40_ms}]
-tight=clip {parallel=[p {effects=[echo {delay=30_ms}]}],duration=50_ms}
-dry=clip {parallel=[p],duration=50_ms}
+tight=clip {par=[p {effects=[echo {delay=30_ms}]}],dur=50_ms}
+dry=clip {par=[p],dur=50_ms}
 ringing=dry {effects=[echo {delay=30_ms}]}
 limited=ringing {length=60_ms}
 next=dc {length=10_ms}
 )";
     for (auto [part, end] :
          { std::pair{ "tight", 2880 }, { "ringing", 3360 }, { "limited", 2880 } }) {
-        std::ofstream (src) << defs << "play clip {sequential=[" << part << ",next]}\n";
+        std::ofstream (src) << defs << "play clip {seq=[" << part << ",next]}\n";
         Cli run (dir_ / "errors", { "--render", wav.string(), src.string() });
         ASSERT_EQ (run.wait(), 0) << contents (dir_ / "errors");
         auto data = samples (wav);
@@ -184,8 +184,8 @@ TEST_F (LiveSession, FiniteFileWaitsForItsFinalVoice) {
     Session recording (options_, {});
     ASSERT_TRUE (recording.prepare());
     auto src = dir_ / "file.sona";
-    std::ofstream (src) << "instrument dc() {ret 0.2}\np=[-,dc {length=50_ms}]\n"
-                           "play clip {parallel=[p],tempo=2_cps,duration=300_ms}\n";
+    std::ofstream (src) << "inst dc() {ret _voice { signal = 0.2 }}\np=[-,dc {length=50_ms}]\n"
+                           "play clip {par=[p],tempo=2_cps,dur=300_ms}\n";
     Cli run (dir_ / "errors", { "--name", "music", src.string() });
     ASSERT_EQ (run.wait(), 0) << contents (dir_ / "errors");
     stop();
@@ -206,12 +206,12 @@ TEST_F (LiveSession, WatchPreservesPhaseAndRestartsWithTheEditedIntro) {
     auto src = dir_ / "watch.sona", log = dir_ / "errors";
     auto set = [&] (int version) {
         std::ofstream (dir_ / "edit")
-            << "tempo=2_cps\ninstrument dc(level=0.1) {ret level}\n"
+            << "tempo=2_cps\ninst dc(level=0.1) {ret _voice { signal = level }}\n"
                "one=dc {level=0."
             << version << ",length=50_ms}\ntwo=dc {level=0." << version + 1
             << ",length=50_ms}\n"
-               "intro=clip {parallel=[[one]],duration=1_bar}\nplay clip "
-               "{sequential=[intro,[two,two]]}\n";
+               "intro=clip {par=[[one]],dur=1_bar}\nplay clip "
+               "{seq=[intro,[two,two]]}\n";
         fs::rename (dir_ / "edit", src);
     };
     set (1);
@@ -291,7 +291,7 @@ mine = own(file)
 shared_file = full::load(file)
 voice=tone {110_Hz}
 tempo=1_cps
-song=clip {parallel=[[kit_hit,mine,shared_file,full::v,voice,left,right]],duration=2_bars}
+song=clip {par=[[kit_hit,mine,shared_file,full::v,voice,left,right]],dur=2_bars}
 play song
 )";
     std::ofstream (src / "defs.sona") << "changed=1\n";

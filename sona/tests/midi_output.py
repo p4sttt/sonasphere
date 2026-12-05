@@ -98,9 +98,9 @@ def exercise(work, stack):
         time.sleep(.01)
     args = [cli, "--name", "midi", "--midi-clock", port]
     song = work / "tempo.sona"
-    song.write_text("a = clip { parallel = [[-]], tempo = 120_bpm, meter = 1/4, duration = 1_bar }\n"
-                    "b = clip { parallel = [[-]], tempo = 1_cps, meter = 6/8, duration = 1_bar }\n"
-                    "play clip { sequential = [a, b] }\n")
+    song.write_text("a = clip { par = [[-]], tempo = 120_bpm, meter = 1/4, dur = 1_bar }\n"
+                    "b = clip { par = [[-]], tempo = 1_cps, meter = 6/8, dur = 1_bar }\n"
+                    "play clip { seq = [a, b] }\n")
     finite = launch(stack, *args, str(song), env=env)
     packet(START)
     pulses = [packet(CLOCK) for _ in range(96)]
@@ -130,7 +130,7 @@ def exercise(work, stack):
     enter("play p")
     packet(START)
     first = packet(CLOCK)
-    enter("play p\nplay clip { tempo = 60_bpm, parallel = [[-]] }")
+    enter("play p\nplay clip { tempo = 60_bpm, par = [[-]] }")
     pulses = [first] + [packet(CLOCK) for _ in range(26)]
     enter(":stop")
     pulses += [packet(CLOCK) for _ in range(21)]
@@ -146,7 +146,7 @@ def exercise(work, stack):
     stopped()
     quiet()
 
-    enter("instrument dc(level=0.25) { ret level }\nhold = [dc { length=2_s }]\nplay hold")
+    enter("inst dc(level=0.25) { ret _voice { signal = level } }\nhold = [dc { length=2_s }]\nplay hold")
     packet(START)
     packet(CLOCK)
     probe.terminate()

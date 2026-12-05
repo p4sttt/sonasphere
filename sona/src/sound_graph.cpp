@@ -48,7 +48,7 @@ inspect_sample (V v) {
             in.seekg (0, std::ios::end);
             if (in.tellg() - start < size)
                 error (v->span, "truncated WAV sample data");
-            return { Real (size / align) / rate, channels };
+            return { Real (size / align) / rate, channels, size / align };
         }
         in.seekg (start + std::streamoff (size) + std::streamoff (size % 2));
     }
@@ -77,6 +77,14 @@ transition (V shape, Real x) {
     if (shape->name == "fadein" || shape->name == "fadeout") {
         auto p = shape->fields.contains ("power") ? shape->fields.at ("power")->number : 2;
         return shape->name == "fadein" ? std::pow (x, p) : 1 - std::pow (1 - x, p);
+    }
+    if (shape->name == "exponential") {
+        const auto c = shape->fields.at ("curve")->number;
+        if (c == 0)
+            return x;
+        if (c < 0)
+            return std::expm1 (c * x) / std::expm1 (c);
+        return std::exp (c * (x - 1)) * std::expm1 (-c * x) / std::expm1 (-c);
     }
     auto o = shape->fields.at ("out")->items, i = shape->fields.at ("in")->items;
     auto cubic = [] (Real t, Real a, Real b) {
@@ -217,6 +225,45 @@ class Builder {
         curves_.emplace (v, current);
         return current;
     }
+    Wire
+    buffer (V sample) {
+        auto it    = std::ranges::find_if (scene_.buffers, [&] (const auto& b) {
+            const auto* load = std::get_if<proto::BufLoad> (&b);
+            return load && load->path == sample->name;
+        });
+        auto index = static_cast<size_t> (it - scene_.buffers.begin());
+        if (it == scene_.buffers.end())
+            scene_.buffers.push_back (proto::BufLoad{ sample->name });
+        trigger_.parameters.push_back ({ params_, BufferRef{ index } });
+        return param ("buffer_" + std::to_string (params_));
+    }
+    void
+    append_shape (std::vector<Wire>& args, V envelope, const char* key) {
+        std::array<Real, 5> packed{};
+        if (auto it = envelope->fields.find (key); it != envelope->fields.end()) {
+            const auto& shape = it->second;
+            if (shape->name == "step")
+                packed[0] = 1;
+            else if (shape->name == "fadein" || shape->name == "fadeout") {
+                packed[0] = shape->name == "fadein" ? 2 : 3;
+                packed[1] =
+                    shape->fields.contains ("power") ? shape->fields.at ("power")->number : 2;
+            } else if (shape->name == "exponential") {
+                packed[0] = 4;
+                packed[1] = shape->fields.at ("curve")->number;
+            } else if (shape->name == "bezier") {
+                packed[0]       = 5;
+                const auto& out = shape->fields.at ("out")->items;
+                const auto& in  = shape->fields.at ("in")->items;
+                packed[1]       = out[0]->number;
+                packed[2]       = out[1]->number;
+                packed[3]       = in[0]->number;
+                packed[4]       = in[1]->number;
+            }
+        }
+        for (auto value : packed)
+            args.push_back (c (value));
+    }
     Audio
     signal (V v, std::optional<Audio> input, std::map<V, Audio>& cache) {
         if (auto i = cache.find (v); i != cache.end())
@@ -234,6 +281,34 @@ class Builder {
             if (v->name == "perc")
                 return { unit ("env_perc", { c (args[0]->number), c (args[1]->number) })[0],
                          args[0]->number + args[1]->number };
+            auto wire = [&] (size_t index) {
+                return signal (args[index], input, cache).channel;
+            };
+            if (v->name == "_sine") {
+                if (args[1]->type == Type::radians && args[1]->number == 0)
+                    return { unit ("sin_osc", { wire (0) })[0], kInfinity };
+                return { unit ("sin_pm", { wire (0), wire (1) })[0], kInfinity };
+            }
+            if (v->name == "_saw" || v->name == "_triangle")
+                return { unit (v->name == "_saw" ? "saw_osc" : "tri_osc", { wire (0) })[0],
+                         kInfinity };
+            if (v->name == "_pulse")
+                return { unit ("pulse_osc", { wire (0), c (0), wire (1) })[0], kInfinity };
+            if (v->name == "_lowpass")
+                return { unit ("res_lpf", { wire (0), wire (1), wire (2) })[0],
+                         signal (args[0], input, cache).end };
+            if (v->name == "_grains")
+                return { unit (
+                             "grains",
+                             { buffer (args[0]), wire (1), wire (2), wire (3), wire (4), wire (5) }
+                         )[0],
+                         kInfinity };
+            if (v->name == "_table_osc")
+                return { unit (
+                             "table_osc",
+                             { buffer (args[0]), c (args[0]->number), wire (1), wire (2) }
+                         )[0],
+                         kInfinity };
             auto a = signal (args[0], input, cache), b = signal (args[1], input, cache);
             if (v->name == "delayed") {
                 auto d   = args[1];
@@ -263,7 +338,7 @@ public:
         reference_ (reference),
         bar_ (bar) {}
     BuiltSound
-    run (Routing route, std::optional<size_t> input, Real end) {
+    run (Routing route, std::optional<size_t> input, Real end, Real gate_seconds) {
         auto out = param ("out_bus");
         if (route.bus)
             trigger_.parameters.push_back ({ 0, BusRef{ *route.bus } });
@@ -276,24 +351,34 @@ public:
                 channels.push_back ({ wire, end });
         } else if (owner_->type == Type::sample) {
             auto info = inspect_sample (owner_);
-            auto idx  = std::ranges::find_if (
-                            scene_.buffers,
-                            [&] (auto& b) {
-                               auto load = std::get_if<proto::BufLoad> (&b);
-                               return load && load->path == owner_->name;
-                            }
-                        ) -
-                        scene_.buffers.begin();
-            if (size_t (idx) == scene_.buffers.size())
-                scene_.buffers.push_back (proto::BufLoad{ owner_->name });
-            auto index = params_;
-            auto buf   = param ("buffer");
-            trigger_.parameters.push_back ({ index, BufferRef{ size_t (idx) } });
-            for (auto wire : unit ("play_buf", { buf }, std::min (2U, info.channels)))
+            for (auto wire : unit ("play_buf", { buffer (owner_) }, std::min (2U, info.channels)))
                 channels.push_back ({ wire, info.seconds });
         } else {
             std::map<V, Audio> cache;
             channels.push_back (signal (owner_->items.front(), {}, cache));
+        }
+        if (auto it = owner_->fields.find ("envelope"); it != owner_->fields.end()) {
+            const auto& env    = it->second;
+            auto        number = [&] (const char* field) {
+                return env->fields.at (field)->number;
+            };
+            auto attack = number ("attack"), decay = number ("decay"), sustain = number ("sustain"),
+                 release = number ("release");
+            std::vector<Wire> args{ c (gate_seconds),
+                                    c (attack),
+                                    c (decay),
+                                    c (sustain),
+                                    c (release) };
+            for (auto shape : { "attack_shape", "decay_shape", "release_shape" })
+                append_shape (args, env, shape);
+            auto envelope     = unit ("voice_adsr", std::move (args))[0];
+            auto envelope_end = gate_seconds + release;
+            if (sustain == 0 && gate_seconds >= attack + decay)
+                envelope_end = attack + decay;
+            for (auto& ch : channels) {
+                ch.channel = op ("mul", ch.channel, envelope);
+                ch.end     = std::min (ch.end, envelope_end);
+            }
         }
         auto length = owner_->fields.find ("length");
         Real limit  = length == owner_->fields.end() ?
@@ -338,8 +423,12 @@ effect_end (V owner, Real input_end) {
             return v->type == Type::number && v->number == 0 ? 0 : kInfinity;
         if (v->name == "input")
             return input;
-        if (v->name == "sine")
+        if (v->name == "sine" || v->name == "_sine" || v->name == "_saw" ||
+            v->name == "_triangle" || v->name == "_pulse" || v->name == "_table_osc" ||
+            v->name == "_grains")
             return kInfinity;
+        if (v->name == "_lowpass")
+            return self (self, v->items[0], input);
         if (v->name == "perc")
             return v->items[0]->number + v->items[1]->number;
         auto a = self (self, v->items[0], input);
@@ -366,8 +455,9 @@ build_sound (
     std::optional<size_t> input,
     Real                  end,
     Real                  reference,
-    Real                  bar
+    Real                  bar,
+    Real                  gate
 ) {
-    return Builder (scene, v, r, reference, bar).run (r, input, end);
+    return Builder (scene, v, r, reference, bar).run (r, input, end, gate);
 }
 }  // namespace sona::lang

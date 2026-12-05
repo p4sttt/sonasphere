@@ -1,9 +1,11 @@
-instrument kick(freq = 65_Hz) {
-    ret sine(freq) * perc(2_ms, 140_ms) * 0.6
+import synth as synth_dsp
+
+inst kick(freq = 65_Hz) {
+    ret synth_dsp::voice { signal = synth_dsp::sine(freq) * synth_dsp::perc(2_ms, 140_ms) * 0.6 }
 }
 
-instrument rim(freq = 750_Hz) {
-    ret sine(freq) * perc(1_ms, 28_ms) * 0.3
+inst rim(freq = 750_Hz) {
+    ret synth_dsp::voice { signal = synth_dsp::sine(freq) * synth_dsp::perc(1_ms, 28_ms) * 0.3 }
 }
 
 studio = kit {

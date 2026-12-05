@@ -12,8 +12,8 @@ constexpr Types
 bit (Type t) {
     return Types{ 1 } << static_cast<unsigned> (t);
 }
-constexpr Types kAll    = (bit (Type::curve) << 1) - 1;
-constexpr Types kScalar = (bit (Type::cps) << 1) - 1;
+constexpr Types kAll    = (bit (Type::gate_cell) << 1) - 1;
+constexpr Types kScalar = (bit (Type::radians) << 1) - 1;
 constexpr Types kTime   = bit (Type::seconds) | bit (Type::bars);
 constexpr Types kSound  = bit (Type::sample) | bit (Type::voice);
 constexpr Types kMusic  = kSound | bit (Type::clip) | bit (Type::pattern) | bit (Type::sequence);
@@ -35,7 +35,7 @@ describe (Types mask) {
     if (mask == kSound)
         return "Sound";
     std::string text;
-    for (unsigned i = 0; bit (static_cast<Type> (i)) <= bit (Type::curve); ++i) {
+    for (unsigned i = 0; bit (static_cast<Type> (i)) <= bit (Type::gate_cell); ++i) {
         if (mask & (Types{ 1 } << i)) {
             if (!text.empty())
                 text += " or ";
@@ -70,7 +70,7 @@ annotation (const Node& n) {
     if (n.text == "Sound")
         return kSound;
     Types result = 0;
-    for (unsigned i = 0; i <= static_cast<unsigned> (Type::curve); ++i)
+    for (unsigned i = 0; i <= static_cast<unsigned> (Type::gate_cell); ++i)
         if (type_name (static_cast<Type> (i)) == n.text)
             result |= Types{ 1 } << i;
     if (!result)
@@ -109,6 +109,8 @@ class Checker {
                 if (p == n.text.npos)
                     return var (bit (Type::number));
                 auto unit = n.text.substr (p + 1);
+                if (unit == "rad")
+                    return var (bit (Type::radians));
                 if (unit == "Hz")
                     return var (bit (Type::hz));
                 if (unit == "ms" || unit == "s")
@@ -134,8 +136,6 @@ class Checker {
                 require (a, numeric, n.children[0].span);
                 require (b, numeric, n.children[1].span);
                 if (a->allowed == bit (Type::signal) || b->allowed == bit (Type::signal)) {
-                    require (a, kAudio, n.children[0].span);
-                    require (b, kAudio, n.children[1].span);
                     return var (bit (Type::signal));
                 }
                 if (n.text == "+" || n.text == "-") {
@@ -208,12 +208,14 @@ class Checker {
         auto decl  = known ? known->declaration : nullptr;
         auto local = env;
         for (size_t i = 1; i < n.children.size(); ++i) {
-            auto& a     = n.children[i];
-            bool  field = a.form == Form::field;
-            auto& x     = field ? a.children[0] : a;
-            auto  key   = field ? a.text : "";
-            if (x.form == Form::list &&
-                (key == "effects" || key == "parallel" || key == "sequential")) {
+            auto& a             = n.children[i];
+            bool  field         = a.form == Form::field;
+            auto& x             = field ? a.children[0] : a;
+            auto  key           = field ? a.text : "";
+            bool  clip_sections = n.form == Form::construct && (key == "par" || key == "seq") &&
+                                  ((base->allowed & bit (Type::clip)) ||
+                                   (known && known->type == Type::builtin && name == "clip"));
+            if (x.form == Form::list && (key == "effects" || clip_sections)) {
                 for (auto& item : x.children)
                     require (
                         expr (item, local),
@@ -227,10 +229,53 @@ class Checker {
                 local[key] = arg;
                 continue;
             }
-            if (key == "length" || key == "stretch" || key == "duration")
+            if (key == "length" || key == "stretch" || key == "dur")
                 require (arg, kTime, x.span);
             if (name == "_path_join")
                 require (arg, bit (Type::string), x.span);
+            if (name == "_sine" || name == "_saw" || name == "_triangle" || name == "_pulse" ||
+                name == "_lowpass" || name == "_grains" || name == "_table_osc") {
+                if (auto params = native_parameters (name);
+                    params && (field || i <= params->size())) {
+                    auto  parameter = field ? key : (*params)[i - 1];
+                    Types types     = 0;
+                    if (parameter == "freq" || parameter == "cutoff" || parameter == "density")
+                        types = bit (Type::hz);
+                    else if (parameter == "phase")
+                        types = bit (Type::radians);
+                    else if (parameter == "width" || parameter == "resonance" ||
+                             parameter == "speed")
+                        types = bit (Type::number);
+                    else if (parameter == "position")
+                        types = bit (Type::number) | (name == "_grains" ? bit (Type::seconds) : 0);
+                    if (types)
+                        require (arg, types | bit (Type::signal) | bit (Type::curve), x.span);
+                    else if (parameter == "input")
+                        require (arg, bit (Type::signal), x.span);
+                    else if (parameter == "sample")
+                        require (arg, bit (Type::sample), x.span);
+                    else if (parameter == "table")
+                        require (arg, bit (Type::wavetable), x.span);
+                    else if (parameter == "size")
+                        require (arg, bit (Type::seconds), x.span);
+                }
+            }
+            if (name == "_voice") {
+                if (key == "signal" || key == "gain" || (key.empty() && (i == 1 || i == 3)))
+                    require (arg, kAudio | bit (Type::curve), x.span);
+                else if (key == "envelope" || (key.empty() && i == 2))
+                    require (arg, bit (Type::envelope), x.span);
+                else if (key.empty() && i == 4)
+                    require (arg, kTime, x.span);
+            }
+            if (name == "_adsr") {
+                if (key == "sustain" || (key.empty() && i == 3))
+                    require (arg, bit (Type::number), x.span);
+                else if (key.ends_with ("_shape") || (key.empty() && i >= 5))
+                    require (arg, bit (Type::shape), x.span);
+                else
+                    require (arg, bit (Type::seconds), x.span);
+            }
             if (name == "sine")
                 require (arg, bit (Type::hz), x.span);
             if (name == "perc")
@@ -254,6 +299,8 @@ class Checker {
                     auto& p = decl->children[j];
                     if (field ? p.text != key : j != index)
                         continue;
+                    if (j == 0 && decl->form == Form::process)
+                        require (arg, bit (Type::signal), x.span);
                     for (auto& part : p.children)
                         if (part.form == Form::name)
                             require (arg, annotation (part), x.span);
@@ -262,11 +309,22 @@ class Checker {
         }
         if (decl)
             return var (
-                decl->form == Form::function ?
-                    kAll :
-                    bit (decl->form == Form::effect ? Type::effect : Type::voice)
+                decl->form == Form::function ? kAll :
+                                               bit (
+                                                   decl->form == Form::effect ? Type::effect :
+                                                   decl->form == Form::inst   ? Type::voice :
+                                                                                Type::signal
+                                               )
             );
-        if (name == "sine" || name == "perc" || name == "delayed")
+        if (name == "_voice")
+            return var (bit (Type::voice));
+        if (name == "_adsr")
+            return var (bit (Type::envelope));
+        if (name == "_wavetable")
+            return var (bit (Type::wavetable));
+        if (name == "sine" || name == "perc" || name == "delayed" || name == "_sine" ||
+            name == "_saw" || name == "_triangle" || name == "_pulse" || name == "_lowpass" ||
+            name == "_grains" || name == "_table_osc")
             return var (bit (Type::signal));
         if (name == "_path_join")
             return var (bit (Type::string));
@@ -276,14 +334,18 @@ class Checker {
             return var (bit (Type::clip));
         if (name == "sample")
             return var (bit (Type::sample));
-        if (name == "seq")
+        if (name == "seq" && known->type == Type::builtin)
             return var (bit (Type::sequence));
         if (name == "kit")
             return var (bit (Type::kit));
-        if (known && (known->type == Type::shape || name == "bezier"))
+        if (known && (known->type == Type::shape || (name == "bezier" || name == "exponential")))
             return var (bit (Type::shape));
         if (n.form == Form::construct) {
-            require (base, kMusic | bit (Type::effect) | bit (Type::function), n.children[0].span);
+            require (
+                base,
+                kMusic | bit (Type::effect) | bit (Type::function) | bit (Type::envelope),
+                n.children[0].span
+            );
             return base;
         }
         require (base, bit (Type::function) | bit (Type::builtin), n.children[0].span);
@@ -317,7 +379,7 @@ public:
         for (size_t i = 0; i + 1 < function_.children.size(); ++i) {
             auto& p = function_.children[i];
             auto  x = var();
-            if (i == 0 && function_.form == Form::effect)
+            if (i == 0 && (function_.form == Form::effect || function_.form == Form::process))
                 require (x, bit (Type::signal), p.span);
             for (auto& ch : p.children) {
                 if (ch.form == Form::field)
@@ -328,8 +390,12 @@ public:
             env[p.text] = x;
         }
         auto result = body (function_.children.back(), env);
-        if (function_.form != Form::function)
-            require (result, kAudio, function_.children.back().span);
+        if (function_.form == Form::inst)
+            require (result, bit (Type::voice), function_.children.back().span);
+        else if (function_.form == Form::source || function_.form == Form::process)
+            require (result, bit (Type::signal), function_.children.back().span);
+        else if (function_.form == Form::effect)
+            require (result, kAudio | bit (Type::curve), function_.children.back().span);
     }
 };
 }  // namespace

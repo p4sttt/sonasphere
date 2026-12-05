@@ -23,8 +23,8 @@ Diagnostic::format () const {
     auto               digits = std::to_string (line);
     auto               margin = std::string (digits.size(), ' ');
     std::ostringstream out;
-    out << "error: " << message << "\n --> " << span.source->path.string() << ':' << line << ':'
-        << col + 1 << "\n"
+    out << (warning ? "warning: " : "error: ") << message << "\n --> " << span.source->path.string()
+        << ':' << line << ':' << col + 1 << "\n"
         << margin << " |\n"
         << line << " | " << s.substr (start, stop - start) << "\n"
         << margin << " | " << std::string (col, ' ')
@@ -38,6 +38,8 @@ Diagnostic::format () const {
                ),
                '^'
            );
+    if (!note.empty())
+        out << "\n" << margin << " = note: " << note;
     if (!help.empty())
         out << "\n" << margin << " = help: " << help;
     return out.str();
@@ -449,7 +451,9 @@ class Parser {
     statement () {
         auto a = t().begin;
         for (auto [s, f] : { std::pair{ "fn", Form::function },
-                             { "instrument", Form::instrument },
+                             { "inst", Form::inst },
+                             { "source", Form::source },
+                             { "process", Form::process },
                              { "effect", Form::effect } }) {
             if (eat (s)) {
                 auto name = word();

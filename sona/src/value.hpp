@@ -14,6 +14,7 @@ enum class Type {
     hz,
     bpm,
     cps,
+    radians,
     meter,
     grid,
     string,
@@ -32,7 +33,10 @@ enum class Type {
     builtin,
     signal,
     shape,
-    curve
+    curve,
+    envelope,
+    wavetable,
+    gate_cell
 };
 struct Scope;
 struct Value;
@@ -49,6 +53,9 @@ struct Value {
     Scope*         scope       = nullptr;
     V              constructor{};
     Fields         arguments{};
+    Type           dimension = Type::number;
+    std::string    binding{};
+    Fields         overrides{};
 };
 V value (
     Type           t,
@@ -71,5 +78,6 @@ struct Transport {
         return cps ? 1 / tempo : 60 / tempo * numerator * 4 / denominator;
     }
 };
-std::shared_ptr<const Composition> arrange (V root, Transport clock);
+std::shared_ptr<const Composition>
+arrange (V root, Transport clock, std::vector<Diagnostic>& warnings);
 }  // namespace sona::lang

@@ -1,5 +1,9 @@
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <tuple>
 #include "sound_graph.hpp"
 
 namespace sona::lang
@@ -162,6 +166,64 @@ last (const Part& p, Real until, Real cut) {
     return end;
 }
 class Arranger {
+    std::vector<Diagnostic>&                                          warnings_;
+    std::set<std::tuple<std::filesystem::path, size_t, size_t, Real>> warned_;
+    static std::string
+    decimal (Real value) {
+        std::ostringstream out;
+        out << std::setprecision (15) << value;
+        return out.str();
+    }
+    static std::string
+    time_label (Real seconds) {
+        return seconds >= 1 ? decimal (seconds) + "_s" : decimal (seconds * 1000) + "_ms";
+    }
+    struct GateGrid {
+        std::string_view    part, mode;
+        size_t              cells;
+        Real                pass;
+        std::vector<size_t> subdivisions{};
+    };
+    Real
+    gate (V voice, Transport clock, Real interval = 0, const GateGrid* grid = nullptr) {
+        if (!voice->fields.contains ("envelope"))
+            return 0;
+        auto supplied = voice->fields.find ("gate");
+        if (supplied != voice->fields.end() && supplied->second->type == Type::seconds)
+            return supplied->second->number;
+        if (!grid)
+            error (
+                voice->span,
+                "ADSR voice outside a pattern requires a gate duration",
+                "write a duration such as gate = 200_ms"
+            );
+        const auto& span = voice->span;
+        if (supplied == voice->fields.end() &&
+            warned_.emplace (span.source->path, span.begin, span.end, interval).second) {
+            auto time = time_label (interval);
+            auto name = grid->part.empty() ? "play pattern" : std::string (grid->part);
+            auto note = decimal (clock.tempo) + (clock.cps ? "_cps" : "_bpm") + " in " +
+                        decimal (clock.numerator) + "/" + decimal (clock.denominator) + " -> " +
+                        time_label (clock.bar()) + " per bar";
+            if (grid->mode == "points")
+                note += " -> points grid";
+            if (grid->pass != clock.bar())
+                note += " -> " + time_label (grid->pass) + " pattern pass";
+            note += " -> " + std::to_string (grid->cells) + " equal cells";
+            for (auto subdivision : grid->subdivisions)
+                note += " -> sub divides by " + std::to_string (subdivision);
+            note += " -> " + time + " per cell";
+            warnings_.push_back (
+                { span,
+                  "implicit gate of " + time + " in `" + name + "`",
+                  "write `gate = cell` to follow the grid, or `gate = " + time +
+                      "` to fix the duration",
+                  true,
+                  std::move (note) }
+            );
+        }
+        return interval;
+    }
     Scene scene_;
     Routing
     route (std::optional<size_t> bus) {
@@ -205,15 +267,19 @@ class Arranger {
         return bar;
     }
     PartPtr
-    cell (V v, Real interval, Transport t, Routing r) {
+    cell (V v, Real interval, Transport t, Routing r, const GateGrid& grid) {
         if (v->type == Type::rest)
             return group();
         if (sound (v->type))
-            return source (build_sound (scene_, v, r, {}, 0, 0, t.bar()));
+            return source (
+                build_sound (scene_, v, r, {}, 0, 0, t.bar(), gate (v, t, interval, &grid))
+            );
         std::vector<Branch> children;
-        auto                step = interval / v->items.size();
+        auto                step   = interval / v->items.size();
+        auto                nested = grid;
+        nested.subdivisions.push_back (v->items.size());
         for (size_t i = 0; i < v->items.size(); ++i)
-            children.push_back ({ step * i, cell (v->items[i], step, t, r) });
+            children.push_back ({ step * i, cell (v->items[i], step, t, r, nested) });
         return group (std::move (children));
     }
     Plan
@@ -245,9 +311,10 @@ class Arranger {
                          kInfinity,
                          { { 0, kInfinity, 0, t } } };
         } else {
-            auto step = total / v->items.size();
+            auto           step = total / v->items.size();
+            const GateGrid grid{ v->binding, v->name, v->items.size(), total };
             for (size_t i = 0; i < v->items.size(); ++i)
-                parts.push_back ({ i * step, cell (v->items[i], step, t, r) });
+                parts.push_back ({ i * step, cell (v->items[i], step, t, r, grid) });
         }
         return { group (std::move (parts), total),
                  kInfinity,
@@ -257,8 +324,8 @@ class Arranger {
     }
     Plan
     clip (V v, Transport t, Routing r) {
-        Real                   length = field (v, "duration", kInfinity, t.bar()), end = 0;
-        bool                   seq = v->name == "sequential";
+        Real                   length = field (v, "dur", kInfinity, t.bar()), end = 0;
+        bool                   seq = v->name == "seq";
         std::vector<Branch>    parts;
         std::vector<MeterSpan> clocks;
         for (auto ch : v->items) {
@@ -269,7 +336,7 @@ class Arranger {
                 error (
                     ch->span,
                     "unreachable section after an infinite part",
-                    "give the preceding pattern a finite clip duration"
+                    "wrap the preceding pattern in a clip with 'dur'"
                 );
             auto p = plan (ch, t, r, 1);
             for (auto seg : p.clocks) {
@@ -304,7 +371,7 @@ class Arranger {
     plan (V v, Transport t, Routing r, Real scale) {
         t = transport (v, t);
         if (sound (v->type)) {
-            auto s = build_sound (scene_, v, r, {}, 0, 0, t.bar());
+            auto s = build_sound (scene_, v, r, {}, 0, 0, t.bar(), gate (v, t));
             return { source (s), s.audible, s.audible, s.audible, { { 0, s.audible, 0, t } } };
         }
         if (!playable (v->type))
@@ -338,6 +405,7 @@ class Arranger {
     }
 
 public:
+    explicit Arranger (std::vector<Diagnostic>& warnings) : warnings_ (warnings) {}
     std::shared_ptr<const Composition>
     run (V v, Transport clock) {
         auto p   = plan (v, clock, route ({}), 1);
@@ -409,7 +477,7 @@ PulseGrid::position_at (Tick time) const {
     return span.pulse + (seconds - span.seconds) / span.period;
 }
 std::shared_ptr<const Composition>
-arrange (V v, Transport clock) {
-    return Arranger{}.run (v, clock);
+arrange (V v, Transport clock, std::vector<Diagnostic>& warnings) {
+    return Arranger{ warnings }.run (v, clock);
 }
 }  // namespace sona::lang

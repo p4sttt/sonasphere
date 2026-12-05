@@ -12,8 +12,8 @@ using namespace std::chrono_literals;
 TEST (MidiClock, FractionalPulseSurvivesTempoChangeAndSilentRemainder) {
     auto parsed = parse (
         { "clock.sona",
-          "a = clip { parallel = [[-]], tempo = 120_bpm, duration = 10_ms }\n"
-          "b = clip { parallel = [a], tempo = 60_bpm, duration = 1_s }\n"
+          "a = clip { par = [[-]], tempo = 120_bpm, dur = 10_ms }\n"
+          "b = clip { par = [a], tempo = 60_bpm, dur = 1_s }\n"
           "play b" }
     );
     ASSERT_TRUE (parsed.errors.empty());
